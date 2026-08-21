@@ -13,6 +13,17 @@ export interface AddEditIngredientViewProps {
   // cannot drift between the two flows.
   ingredient?: Ingredient
   onBack: () => void
+  // BOTTLE-03: pre-populates name/category/note from Claude Vision's
+  // extraction when no `ingredient` prop is present (add mode only — edit
+  // mode via `ingredient` always takes priority). Every field remains
+  // editable and existing validation rules are unchanged.
+  prefilled?: Partial<IngredientInput>
+  // D-08: shows a dismissible warning banner without blocking form
+  // interaction or submission.
+  confidenceWarning?: boolean
+  // BOTTLE-04: shows a dismissible error banner while leaving the form
+  // open and fully usable for manual entry.
+  recognitionError?: string
 }
 
 const nameRules = [
@@ -27,7 +38,13 @@ const noteRules = [{ max: 200, message: 'Note must be 200 characters or fewer' }
 // different shell (header + back button instead of Modal chrome) and a
 // CategoryPicker (D-27) in place of the static Select +
 // renderCategoryPopup inline-create pattern.
-export function AddEditIngredientView({ ingredient, onBack }: AddEditIngredientViewProps) {
+export function AddEditIngredientView({
+  ingredient,
+  onBack,
+  prefilled,
+  confidenceWarning,
+  recognitionError,
+}: AddEditIngredientViewProps) {
   const [form] = Form.useForm<IngredientInput>()
 
   const createIngredient = useCreateIngredient()
@@ -47,10 +64,12 @@ export function AddEditIngredientView({ ingredient, onBack }: AddEditIngredientV
         categoryId: ingredient.categoryId,
         note: ingredient.note ?? undefined,
       })
+    } else if (prefilled) {
+      form.setFieldsValue(prefilled)
     } else {
       form.resetFields()
     }
-  }, [ingredient, form])
+  }, [ingredient, prefilled, form])
 
   async function handleSubmit(values: IngredientInput) {
     try {
@@ -86,6 +105,24 @@ export function AddEditIngredientView({ ingredient, onBack }: AddEditIngredientV
           overflow: 'auto',
         }}
       >
+        {recognitionError && (
+          <Alert
+            type="error"
+            title="Couldn't recognize this bottle. Please enter details manually."
+            showIcon
+            closable
+            style={{ marginBottom: 16 }}
+          />
+        )}
+        {confidenceWarning && (
+          <Alert
+            type="warning"
+            title="Low confidence — please double-check these fields"
+            showIcon
+            closable
+            style={{ marginBottom: 16 }}
+          />
+        )}
         {saveFailed && (
           <Alert
             type="error"
