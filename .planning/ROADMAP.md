@@ -21,7 +21,7 @@ Full detail archived in `.planning/milestones/v1.0-ROADMAP.md`.
 </details>
 
 - [x] **Phase 5: Docker Containerization** - Single-container deploy so the full stack runs on the home server/Pi via `docker compose up` (completed 2026-08-20)
-- [ ] **Phase 6: AI Bottle Photo Recognition** - Owner photographs a bottle and Claude Vision prefills the add-ingredient form, replacing UPC scanning entirely
+- [x] **Phase 6: AI Bottle Photo Recognition** - Owner photographs a bottle and Claude Vision prefills the add-ingredient form, replacing UPC scanning entirely (completed 2026-08-21)
 - [ ] **Phase 7: MCP Server for Recipe/Inventory Management** - Claude Code (or any MCP client) manages recipes/inventory via chat, delegating to the existing REST API
 
 ### Phase 5: Docker Containerization
@@ -65,21 +65,21 @@ Plans:
 
 **Notes**: Replaces UPC barcode scanning entirely (moved to Out of Scope in REQUIREMENTS.md — most UPC databases with usable alcohol coverage are paid/rate-limited). Uses Claude Sonnet 5 + Zod structured output via `messages.parse()`; the Claude API key stays server-side only, never reaching the browser. Review-before-save is a hard requirement, not a stretch goal — Claude Vision can hallucinate a confident-but-wrong bottle identification. HEIC→JPEG client-side conversion (with EXIF orientation preserved) is required for iPhone photos, since Claude Vision doesn't accept HEIC. This phase establishes a reusable Claude Vision/structured-extraction + Zod schema pattern that Phase 7's MCP-02 (text/URL-based recipe extraction) can reuse, since this phase ships first.
 
-**Plans**: 4 plans
+**Plans**: 4/4 plans complete
 
 Plans:
 **Wave 1**
 
-- [ ] 06-01-PLAN.md — Claude Vision recognition endpoint (schemas, fail-fast boot guard, category resolution)
+- [x] 06-01-PLAN.md — Claude Vision recognition endpoint (schemas, fail-fast boot guard, category resolution)
 
 **Wave 2** *(blocked on Wave 1 completion)*
 
-- [ ] 06-02-PLAN.md — HEIC/EXIF conversion + recognition mutation hook
-- [ ] 06-03-PLAN.md — ScanBottleView, AddEditIngredientView prefill, SearchFilterBar entry point
+- [x] 06-02-PLAN.md — HEIC/EXIF conversion + recognition mutation hook
+- [x] 06-03-PLAN.md — ScanBottleView, AddEditIngredientView prefill, SearchFilterBar entry point
 
 **Wave 3** *(blocked on Wave 2 completion)*
 
-- [ ] 06-04-PLAN.md — IngredientsTab orchestration (full Scan Bottle flow)
+- [x] 06-04-PLAN.md — IngredientsTab orchestration (full Scan Bottle flow)
 
 **UI hint**: yes
 
@@ -117,5 +117,5 @@ Phases execute in numeric order: 1 → 2 → 2.1 → 3 → 4 → 5 → 6 → 7
 | 3. Patron Browse Experience | v1.0 | 5/5 | Complete | 2026-08-12 |
 | 4. Bartender Console & Order Workflow | v1.0 | 5/5 | Complete | 2026-08-18 |
 | 5. Docker Containerization | v1.1 | 2/2 | Complete    | 2026-08-20 |
-| 6. AI Bottle Photo Recognition | v1.1 | 0/4 | Not started | - |
+| 6. AI Bottle Photo Recognition | v1.1 | 4/4 | Complete   | 2026-08-21 |
 | 7. MCP Server for Recipe/Inventory Management | v1.1 | 0/TBD | Not started | - |
