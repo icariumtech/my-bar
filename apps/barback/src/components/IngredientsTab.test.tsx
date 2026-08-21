@@ -4,6 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Category, Ingredient } from '@my-bar/shared'
 import { IngredientsTab } from './IngredientsTab.js'
 
+// jsdom has no Worker global; heic2any's module top-level references it at
+// import time (not just call time), so the import itself throws unless
+// mocked here — matches imageConversion.test.ts's same mock-at-the-module-
+// boundary approach. Every fixture photo in this file is a plain JPEG, so
+// convertAndRotatePhoto's HEIC branch is never actually exercised.
+vi.mock('heic2any', () => ({
+  default: vi.fn(),
+}))
+
 // 260812-e8j regression guard: proves the state lift (query/categoryId
 // moved from IngredientList up to IngredientsTab so the title/Add-button
 // row and SearchFilterBar can render together inside one sticky wrapper)
@@ -34,7 +43,16 @@ const FIXTURE_INGREDIENTS: Ingredient[] = [
   },
 ]
 
-function stubFetch() {
+const FIXTURE_RECOGNIZE_RESPONSE = {
+  name: 'Bacardi Superior',
+  categoryId: FIXTURE_CATEGORIES[0]!.id,
+  note: '750ml',
+  confidence: 0.9,
+}
+
+function stubFetch({
+  recognizeResponse,
+}: { recognizeResponse?: 'success' | 'failure' } = {}) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
@@ -54,10 +72,46 @@ function stubFetch() {
       } as Response)
     }
 
+    if (url === '/api/ingredients' && method === 'POST') {
+      return Promise.resolve({
+        ok: true,
+        status: 201,
+        json: async () => FIXTURE_INGREDIENTS[0],
+      } as Response)
+    }
+
+    if (url === '/api/bottles/recognize' && method === 'POST') {
+      if (recognizeResponse === 'failure') {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          json: async () => ({ error: 'recognition failed' }),
+        } as Response)
+      }
+      if (recognizeResponse === 'success') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => FIXTURE_RECOGNIZE_RESPONSE,
+        } as Response)
+      }
+    }
+
     return Promise.reject(new Error(`Unhandled fetch in test: ${method} ${url}`))
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
+}
+
+// Real File fixture — a hidden <input type="file"> only accepts a real File
+// object via fireEvent.change's `files` override, jsdom doesn't stub this.
+function fixturePhotoFile() {
+  return new File(['fake-bytes'], 'bottle.jpg', { type: 'image/jpeg' })
+}
+
+function selectPhoto() {
+  const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+  fireEvent.change(fileInput, { target: { files: [fixturePhotoFile()] } })
 }
 
 function renderTab() {
@@ -106,5 +160,94 @@ describe('IngredientsTab', () => {
 
     expect(await screen.findByText('Bombay Sapphire')).toBeInTheDocument()
     expect(screen.queryByText('Havana Club')).not.toBeInTheDocument()
+  })
+
+  it('selecting a photo and tapping "Use this photo" on a successful recognition lands on the prefilled AddEditIngredientView (BOTTLE-01/02/03)', async () => {
+    stubFetch({ recognizeResponse: 'success' })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('Bacardi Superior')
+  })
+
+  it('a failed recognition call lands on AddEditIngredientView with recognitionError set and an empty form (BOTTLE-04)', async () => {
+    stubFetch({ recognizeResponse: 'failure' })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(
+      await screen.findByText("Couldn't recognize this bottle. Please enter details manually."),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('')
+  })
+
+  it('tapping "Retake" on the preview screen discards the photo and re-opens the file picker without ever opening AddEditIngredientView (D-03)', async () => {
+    stubFetch()
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    await screen.findByRole('button', { name: 'Use this photo' })
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+    const clickSpy = vi.spyOn(fileInput, 'click').mockImplementation(() => {})
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retake' }))
+
+    expect(screen.queryByRole('button', { name: 'Use this photo' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Name')).not.toBeInTheDocument()
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+
+    clickSpy.mockRestore()
+  })
+
+  it('tapping the preview screen\'s Back button (before "Use this photo") discards the photo and returns to the list without ever calling recognize', async () => {
+    const fetchMock = stubFetch()
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    await screen.findByRole('button', { name: 'Use this photo' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+
+    expect(await screen.findByText('Havana Club')).toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.some(([url]) => url === '/api/bottles/recognize'),
+    ).toBe(false)
+  })
+
+  it('a manual "Add Ingredient" after a completed scan never inherits stale prefilled/banner state', async () => {
+    stubFetch({ recognizeResponse: 'success' })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+    await screen.findByDisplayValue('Bacardi Superior')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await screen.findByText('Havana Club')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Ingredient' }))
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('')
+    expect(screen.queryByText('Low confidence — please double-check these fields')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("Couldn't recognize this bottle. Please enter details manually."),
+    ).not.toBeInTheDocument()
   })
 })

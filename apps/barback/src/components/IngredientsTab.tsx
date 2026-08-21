@@ -1,8 +1,15 @@
-import { useState } from 'react'
-import type { Ingredient } from '@my-bar/shared'
+import { useRef, useState } from 'react'
+import type { ChangeEvent } from 'react'
+import type { Ingredient, RecognizeBottleOutput } from '@my-bar/shared'
+import { LOW_CONFIDENCE_THRESHOLD } from '@my-bar/shared'
 import { IngredientList } from './IngredientList.js'
 import { SearchFilterBar } from './SearchFilterBar.js'
 import { AddEditIngredientView } from './views/AddEditIngredientView.js'
+import { ScanBottleView } from './views/ScanBottleView.js'
+import { convertAndRotatePhoto } from '../utils/imageConversion.js'
+import { useRecognizeBottle } from '../api/useRecognizeBottle.js'
+
+type RecognitionResult = { success: true; data: RecognizeBottleOutput } | { success: false }
 
 // D-25/BARBACK-01/D-26: Ingredients tab container — owns its OWN local
 // add/edit view state so switching the active bottom tab never resets this
@@ -44,43 +51,148 @@ import { AddEditIngredientView } from './views/AddEditIngredientView.js'
 // — the add affordance now renders inline inside SearchFilterBar itself,
 // next to the search input, via the new onAdd/addLabel props.
 export function IngredientsTab() {
-  const [view, setView] = useState<'list' | 'add'>('list')
+  const [view, setView] = useState<'list' | 'scan-preview' | 'add'>('list')
   const [editing, setEditing] = useState<Ingredient>()
   const [query, setQuery] = useState('')
   const [categoryId, setCategoryId] = useState<string | null>(null)
+  // BOTTLE-01/02/03/04: the currently-picked photo (from the hidden file
+  // input) and the outcome of running it through convertAndRotatePhoto +
+  // useRecognizeBottle. `recognitionResult` is undefined until a scan
+  // attempt actually completes (success or failure) — it never leaks into
+  // a manual add/edit session (openAdd/openEdit and the 'add' view's
+  // onBack all clear it explicitly, see below).
+  const [photoFile, setPhotoFile] = useState<File>()
+  const [recognitionResult, setRecognitionResult] = useState<RecognitionResult>()
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const recognizeBottle = useRecognizeBottle()
 
   function openAdd() {
+    setRecognitionResult(undefined)
+    setPhotoFile(undefined)
     setEditing(undefined)
     setView('add')
   }
 
   function openEdit(ingredient: Ingredient) {
+    setRecognitionResult(undefined)
+    setPhotoFile(undefined)
     setEditing(ingredient)
     setView('add')
   }
 
-  if (view === 'add') {
-    return <AddEditIngredientView ingredient={editing} onBack={() => setView('list')} />
+  function handleScanBottle() {
+    fileInputRef.current?.click()
   }
 
+  function handlePhotoSelected(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.currentTarget.files?.[0]
+    // Reset immediately so re-selecting the identical file (e.g. after a
+    // Retake) still fires onChange next time.
+    e.currentTarget.value = ''
+    if (file) {
+      setPhotoFile(file)
+      setRecognitionResult(undefined)
+      setView('scan-preview')
+    }
+  }
+
+  async function handleUsePhoto() {
+    // T-06-07: guard against re-entry (double-tap) at the state layer, on
+    // top of ScanBottleView's own loading-driven disabled rendering.
+    if (!photoFile || recognizeBottle.isPending) return
+    try {
+      const base64 = await convertAndRotatePhoto(photoFile)
+      const result = await recognizeBottle.mutateAsync(base64)
+      setRecognitionResult({ success: true, data: result })
+    } catch {
+      setRecognitionResult({ success: false })
+    } finally {
+      setView('add')
+    }
+  }
+
+  function handleRetake() {
+    // D-03: discards the current photo and re-opens the file picker
+    // without ever opening AddEditIngredientView.
+    setPhotoFile(undefined)
+    setRecognitionResult(undefined)
+    setView('list')
+    fileInputRef.current?.click()
+  }
+
+  function handleScanBack() {
+    // Fired only from the preview screen's header, before "Use this
+    // photo" was ever tapped — discards the photo and returns to the
+    // list; no form is ever opened, no recognition request is ever sent.
+    setPhotoFile(undefined)
+    setRecognitionResult(undefined)
+    setView('list')
+  }
+
+  const prefilled = recognitionResult?.success
+    ? {
+        name: recognitionResult.data.name,
+        categoryId: recognitionResult.data.categoryId,
+        note: recognitionResult.data.note,
+      }
+    : undefined
+  const confidenceWarning = recognitionResult?.success
+    ? recognitionResult.data.confidence < LOW_CONFIDENCE_THRESHOLD
+    : undefined
+  const recognitionError =
+    recognitionResult && !recognitionResult.success
+      ? "Couldn't recognize this bottle. Please enter details manually."
+      : undefined
+
   return (
-    <div className="px-md pb-3xl">
-      <div className="sticky top-0 z-10 bg-bar-bg pb-md safe-area-inset-top">
-        <SearchFilterBar
-          query={query}
-          onQueryChange={setQuery}
-          categoryId={categoryId}
-          onCategoryChange={setCategoryId}
-          onAdd={openAdd}
-          addLabel="Add Ingredient"
-          // TODO(06-04): wire up the full scan flow (file input →
-          // ScanBottleView → Claude Vision → prefilled AddEditIngredientView).
-          // Stubbed here only to satisfy SearchFilterBar's required prop
-          // interface added in Plan 06-03.
-          onScanBottle={() => {}}
+    <>
+      {/* Always mounted (regardless of view) so fileInputRef.current stays
+          valid across the whole scan flow, including handleRetake's
+          synchronous re-open click right after a view change. */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        style={{ display: 'none' }}
+        onChange={handlePhotoSelected}
+      />
+      {view === 'add' && (
+        <AddEditIngredientView
+          ingredient={editing}
+          onBack={() => {
+            setRecognitionResult(undefined)
+            setView('list')
+          }}
+          prefilled={prefilled}
+          confidenceWarning={confidenceWarning}
+          recognitionError={recognitionError}
         />
-      </div>
-      <IngredientList onEdit={openEdit} query={query} categoryId={categoryId} />
-    </div>
+      )}
+      {view === 'scan-preview' && photoFile && (
+        <ScanBottleView
+          photo={photoFile}
+          loading={recognizeBottle.isPending}
+          onUsePhoto={handleUsePhoto}
+          onRetake={handleRetake}
+          onBack={handleScanBack}
+        />
+      )}
+      {view === 'list' && (
+        <div className="px-md pb-3xl">
+          <div className="sticky top-0 z-10 bg-bar-bg pb-md safe-area-inset-top">
+            <SearchFilterBar
+              query={query}
+              onQueryChange={setQuery}
+              categoryId={categoryId}
+              onCategoryChange={setCategoryId}
+              onAdd={openAdd}
+              addLabel="Add Ingredient"
+              onScanBottle={handleScanBottle}
+            />
+          </div>
+          <IngredientList onEdit={openEdit} query={query} categoryId={categoryId} />
+        </div>
+      )}
+    </>
   )
 }
