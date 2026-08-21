@@ -1,0 +1,42 @@
+import { z } from 'zod'
+
+// D-06: Claude extracts name, a free-text category guess, and other
+// identifiable label details (volume/ABV/notes) — no new form fields, these
+// map onto the existing 3-field ingredient form (name/category/note).
+// D-07: confidence is self-reported by Claude (0-1), never assumed — a
+// structured-output field, not a treated-as-always-usable parse.
+export const bottleRecognitionExtraction = z.object({
+  name: z.string(),
+  category: z.string(),
+  volume: z.string().optional(),
+  abv: z.string().optional(),
+  notes: z.string().optional(),
+  confidence: z.number().min(0).max(1),
+})
+export type BottleRecognitionExtraction = z.infer<typeof bottleRecognitionExtraction>
+
+// D-11: the photo travels from browser to server as a base64-encoded string
+// in a normal JSON POST body (no @fastify/multipart dependency). The
+// .max(8_000_000) bound is a defense-in-depth secondary limit — the route's
+// `bodyLimit: 5_242_880` (T-06-01) is the primary DoS mitigation and rejects
+// oversized bodies with 413 before this schema ever runs.
+export const recognizeBottleInput = z.object({
+  photo: z.string().min(1).max(8_000_000),
+})
+export type RecognizeBottleInput = z.infer<typeof recognizeBottleInput>
+
+// The response shape Plan 06-02/06-03's useRecognizeBottle hook consumes
+// verbatim to prefill the add-ingredient form.
+export const recognizeBottleOutput = z.object({
+  name: z.string(),
+  categoryId: z.string().uuid(),
+  note: z.string().optional(),
+  confidence: z.number().min(0).max(1),
+})
+export type RecognizeBottleOutput = z.infer<typeof recognizeBottleOutput>
+
+// D-08: below this threshold the frontend shows a dismissible "Low
+// confidence — please double-check these fields" banner rather than
+// silently trusting Claude's guess. Single source of truth shared by
+// server (this file) and the Plan 06-03/06-04 frontend banner.
+export const LOW_CONFIDENCE_THRESHOLD = 0.6
