@@ -4,6 +4,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Category, Ingredient } from '@my-bar/shared'
 import { IngredientsTab } from './IngredientsTab.js'
 
+// jsdom has no Worker global; heic2any's module top-level references it at
+// import time (not just call time), so the import itself throws unless
+// mocked here — matches imageConversion.test.ts's same mock-at-the-module-
+// boundary approach. Every fixture photo in this file is a plain JPEG, so
+// convertAndRotatePhoto's HEIC branch is never actually exercised.
+vi.mock('heic2any', () => ({
+  default: vi.fn(),
+}))
+
 // 260812-e8j regression guard: proves the state lift (query/categoryId
 // moved from IngredientList up to IngredientsTab so the title/Add-button
 // row and SearchFilterBar can render together inside one sticky wrapper)
@@ -34,7 +43,16 @@ const FIXTURE_INGREDIENTS: Ingredient[] = [
   },
 ]
 
-function stubFetch() {
+const FIXTURE_RECOGNIZE_RESPONSE = {
+  name: 'Bacardi Superior',
+  categoryId: FIXTURE_CATEGORIES[0]!.id,
+  note: '750ml',
+  confidence: 0.9,
+}
+
+function stubFetch({
+  recognizeResponse,
+}: { recognizeResponse?: 'success' | 'failure' } = {}) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
@@ -54,10 +72,46 @@ function stubFetch() {
       } as Response)
     }
 
+    if (url === '/api/ingredients' && method === 'POST') {
+      return Promise.resolve({
+        ok: true,
+        status: 201,
+        json: async () => FIXTURE_INGREDIENTS[0],
+      } as Response)
+    }
+
+    if (url === '/api/bottles/recognize' && method === 'POST') {
+      if (recognizeResponse === 'failure') {
+        return Promise.resolve({
+          ok: false,
+          status: 500,
+          json: async () => ({ error: 'recognition failed' }),
+        } as Response)
+      }
+      if (recognizeResponse === 'success') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => FIXTURE_RECOGNIZE_RESPONSE,
+        } as Response)
+      }
+    }
+
     return Promise.reject(new Error(`Unhandled fetch in test: ${method} ${url}`))
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
+}
+
+// Real File fixture — a hidden <input type="file"> only accepts a real File
+// object via fireEvent.change's `files` override, jsdom doesn't stub this.
+function fixturePhotoFile() {
+  return new File(['fake-bytes'], 'bottle.jpg', { type: 'image/jpeg' })
+}
+
+function selectPhoto() {
+  const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+  fireEvent.change(fileInput, { target: { files: [fixturePhotoFile()] } })
 }
 
 function renderTab() {
@@ -106,5 +160,18 @@ describe('IngredientsTab', () => {
 
     expect(await screen.findByText('Bombay Sapphire')).toBeInTheDocument()
     expect(screen.queryByText('Havana Club')).not.toBeInTheDocument()
+  })
+
+  it('selecting a photo and tapping "Use this photo" on a successful recognition lands on the prefilled AddEditIngredientView (BOTTLE-01/02/03)', async () => {
+    stubFetch({ recognizeResponse: 'success' })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('Bacardi Superior')
   })
 })
