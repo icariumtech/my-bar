@@ -65,11 +65,21 @@ Plans:
 
 **Notes**: Replaces UPC barcode scanning entirely (moved to Out of Scope in REQUIREMENTS.md — most UPC databases with usable alcohol coverage are paid/rate-limited). Uses Claude Sonnet 5 + Zod structured output via `messages.parse()`; the Claude API key stays server-side only, never reaching the browser. Review-before-save is a hard requirement, not a stretch goal — Claude Vision can hallucinate a confident-but-wrong bottle identification. HEIC→JPEG client-side conversion (with EXIF orientation preserved) is required for iPhone photos, since Claude Vision doesn't accept HEIC. This phase establishes a reusable Claude Vision/structured-extraction + Zod schema pattern that Phase 7's MCP-02 (text/URL-based recipe extraction) can reuse, since this phase ships first.
 
-**Plans**: 0 plans
+**Plans**: 4 plans
 
 Plans:
+**Wave 1**
 
-- [ ] TBD (run /gsd-plan-phase 6 to break down)
+- [ ] 06-01-PLAN.md — Claude Vision recognition endpoint (schemas, fail-fast boot guard, category resolution)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [ ] 06-02-PLAN.md — HEIC/EXIF conversion + recognition mutation hook
+- [ ] 06-03-PLAN.md — ScanBottleView, AddEditIngredientView prefill, SearchFilterBar entry point
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
+- [ ] 06-04-PLAN.md — IngredientsTab orchestration (full Scan Bottle flow)
 
 **UI hint**: yes
 
@@ -107,5 +117,5 @@ Phases execute in numeric order: 1 → 2 → 2.1 → 3 → 4 → 5 → 6 → 7
 | 3. Patron Browse Experience | v1.0 | 5/5 | Complete | 2026-08-12 |
 | 4. Bartender Console & Order Workflow | v1.0 | 5/5 | Complete | 2026-08-18 |
 | 5. Docker Containerization | v1.1 | 2/2 | Complete    | 2026-08-20 |
-| 6. AI Bottle Photo Recognition | v1.1 | 0/TBD | Not started | - |
+| 6. AI Bottle Photo Recognition | v1.1 | 0/4 | Not started | - |
 | 7. MCP Server for Recipe/Inventory Management | v1.1 | 0/TBD | Not started | - |
