@@ -1,3 +1,4 @@
+export * from './bottle.js'
 export * from './category.js'
 export * from './glassware.js'
 export * from './ingredient.js'

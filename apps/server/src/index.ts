@@ -10,7 +10,9 @@ import { recipesRoutes } from './routes/recipes.js'
 import { glasswareRoutes } from './routes/glassware.js'
 import { tagsRoutes } from './routes/tags.js'
 import { ordersRoutes } from './routes/orders.js'
+import { bottlesRoutes } from './routes/bottles.js'
 import { registerSocketHub } from './ws/hub.js'
+import { assertAnthropicApiKey } from './anthropic.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -49,6 +51,7 @@ export function buildApp() {
   app.register(glasswareRoutes, { prefix: '/api/glassware' })
   app.register(tagsRoutes, { prefix: '/api/tags' })
   app.register(ordersRoutes, { prefix: '/api/orders' })
+  app.register(bottlesRoutes, { prefix: '/api/bottles' })
 
   // T-01-05: root is confined to the built SPA directory only, never the
   // repo root — @fastify/static rejects path traversal outside `root`.
@@ -81,6 +84,12 @@ export function buildApp() {
 
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
 if (isMain) {
+  // D-40/T-06-02: fail fast, before the app even builds, when the process
+  // actually boots as the server — this must stay outside buildApp() and
+  // outside bottlesRoutes' plugin-registration body, or every existing test
+  // that calls buildApp() (index.test.ts) or registers bottlesRoutes during
+  // .inject() (bottles.test.ts) would break without a real key set.
+  assertAnthropicApiKey()
   const app = buildApp()
   const port = process.env.PORT ? Number(process.env.PORT) : 3000
   // 0.0.0.0: reachable from other devices (phone, iPads) on the LAN, not
