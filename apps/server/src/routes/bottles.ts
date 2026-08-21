@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync, FastifyPluginOptions } from 'fastify'
 import type { ZodTypeProvider } from '@fastify/type-provider-zod'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
+import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   bottleRecognitionExtraction,
@@ -46,6 +47,50 @@ export function findCategoryMatch(
 ): { id: string; name: string } | undefined {
   const normalized = guess.trim().toLowerCase()
   return categoryRows.find((c) => c.name.toLowerCase() === normalized)
+}
+
+// D-10: sanitizes Claude's raw category guess to match categoryInput's
+// .trim().min(1).max(60) bound exactly, so the sanitized value always
+// parses. A blank/whitespace-only guess falls back to 'Uncategorized'
+// rather than ever attempting to insert an empty category name.
+export function sanitizeCategoryName(raw: string): string {
+  const trimmed = raw.trim().slice(0, 60)
+  return trimmed.length === 0 ? 'Uncategorized' : trimmed
+}
+
+// D-09/D-10/T-06-04: resolves (or auto-creates) the category for a raw
+// Claude category guess. Race-safe: two requests racing to auto-create the
+// same sanitized name never both fail and never create a duplicate row —
+// the losing insert's UNIQUE-constraint failure is caught and the request
+// re-selects the now-existing category instead of erroring (mirrors
+// categories.ts's existing UNIQUE-constraint 409-translation pattern,
+// adapted here to self-heal rather than surface an error to the caller).
+export function resolveCategoryId(
+  db: typeof defaultDb,
+  rawGuess: string,
+): { categoryId: string; created: boolean } {
+  const sanitized = sanitizeCategoryName(rawGuess)
+  const allCategories = db.select().from(categories).all()
+  const match = findCategoryMatch(sanitized, allCategories)
+  if (match) {
+    return { categoryId: match.id, created: false }
+  }
+
+  const id = crypto.randomUUID()
+  try {
+    db.insert(categories).values({ id, name: sanitized }).run()
+    return { categoryId: id, created: true }
+  } catch (err) {
+    if (err instanceof Error && /UNIQUE constraint failed/i.test(err.message)) {
+      // A racing insert landed between our select and our insert — the
+      // category now exists; re-select it rather than erroring.
+      const [existing] = db.select().from(categories).where(eq(categories.name, sanitized)).all()
+      if (existing) {
+        return { categoryId: existing.id, created: false }
+      }
+    }
+    throw err
+  }
 }
 
 // Builds the note field from the parts Claude extracted beyond name/category
@@ -132,21 +177,11 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
 
         const parsed = extraction.parsed_output
 
-        // D-09: minimal case-insensitive-exact-match category resolution.
-        // Task 2 replaces this inline block with resolveCategoryId(), which
-        // adds sanitization (D-10) and race-safe auto-create.
-        const allCategories = db.select().from(categories).all()
-        const match = findCategoryMatch(parsed.category, allCategories)
-
-        let categoryId: string
-        if (match) {
-          categoryId = match.id
-        } else {
-          const id = crypto.randomUUID()
-          db.insert(categories)
-            .values({ id, name: parsed.category.trim() })
-            .run()
-          categoryId = id
+        // D-09/D-10/T-06-04: sanitized, race-safe category resolution —
+        // only emit inventory:changed when a new row was actually written,
+        // since a matched-existing-category resolution makes no DB write.
+        const { categoryId, created } = resolveCategoryId(db, parsed.category)
+        if (created) {
           app.io?.emit('inventory:changed')
         }
 
