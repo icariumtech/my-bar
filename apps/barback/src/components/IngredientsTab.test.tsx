@@ -174,4 +174,80 @@ describe('IngredientsTab', () => {
 
     expect(await screen.findByLabelText('Name')).toHaveValue('Bacardi Superior')
   })
+
+  it('a failed recognition call lands on AddEditIngredientView with recognitionError set and an empty form (BOTTLE-04)', async () => {
+    stubFetch({ recognizeResponse: 'failure' })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(
+      await screen.findByText("Couldn't recognize this bottle. Please enter details manually."),
+    ).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('')
+  })
+
+  it('tapping "Retake" on the preview screen discards the photo and re-opens the file picker without ever opening AddEditIngredientView (D-03)', async () => {
+    stubFetch()
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    await screen.findByRole('button', { name: 'Use this photo' })
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+    const clickSpy = vi.spyOn(fileInput, 'click').mockImplementation(() => {})
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retake' }))
+
+    expect(screen.queryByRole('button', { name: 'Use this photo' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Name')).not.toBeInTheDocument()
+    expect(clickSpy).toHaveBeenCalledTimes(1)
+
+    clickSpy.mockRestore()
+  })
+
+  it('tapping the preview screen\'s Back button (before "Use this photo") discards the photo and returns to the list without ever calling recognize', async () => {
+    const fetchMock = stubFetch()
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    await screen.findByRole('button', { name: 'Use this photo' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+
+    expect(await screen.findByText('Havana Club')).toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.some(([url]) => url === '/api/bottles/recognize'),
+    ).toBe(false)
+  })
+
+  it('a manual "Add Ingredient" after a completed scan never inherits stale prefilled/banner state', async () => {
+    stubFetch({ recognizeResponse: 'success' })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+    await screen.findByDisplayValue('Bacardi Superior')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    await screen.findByText('Havana Club')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add Ingredient' }))
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('')
+    expect(screen.queryByText('Low confidence — please double-check these fields')).not.toBeInTheDocument()
+    expect(
+      screen.queryByText("Couldn't recognize this bottle. Please enter details manually."),
+    ).not.toBeInTheDocument()
+  })
 })
