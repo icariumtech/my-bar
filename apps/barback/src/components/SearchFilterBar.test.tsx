@@ -26,7 +26,7 @@ function stubFetch() {
   return fetchMock
 }
 
-function renderBar(onAdd = vi.fn()) {
+function renderBar(onAdd = vi.fn(), onScanBottle = vi.fn()) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
@@ -37,6 +37,7 @@ function renderBar(onAdd = vi.fn()) {
         onCategoryChange={vi.fn()}
         onAdd={onAdd}
         addLabel="Add Ingredient"
+        onScanBottle={onScanBottle}
       />
     </QueryClientProvider>,
   )
@@ -66,5 +67,25 @@ describe('SearchFilterBar', () => {
 
     expect(onAdd).toHaveBeenCalledTimes(1)
     expect(screen.getByPlaceholderText('Search by name or category')).toBeInTheDocument()
+  })
+
+  it('renders a square "Scan bottle" button next to the add button', async () => {
+    stubFetch()
+    renderBar()
+
+    const scanButton = await screen.findByRole('button', { name: 'Scan bottle' })
+    expect(scanButton).toBeInTheDocument()
+    expect(scanButton).toHaveStyle({ width: '48px', height: '48px' })
+  })
+
+  it('clicking the "Scan bottle" button calls onScanBottle', async () => {
+    stubFetch()
+    const onScanBottle = vi.fn()
+    renderBar(vi.fn(), onScanBottle)
+
+    const scanButton = await screen.findByRole('button', { name: 'Scan bottle' })
+    fireEvent.click(scanButton)
+
+    expect(onScanBottle).toHaveBeenCalledTimes(1)
   })
 })
