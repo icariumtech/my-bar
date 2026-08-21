@@ -1,5 +1,5 @@
 import { Button, Input } from 'antd'
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons'
+import { CameraOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { useCategories } from '../api/useCategories.js'
 
 interface SearchFilterBarProps {
@@ -9,6 +9,9 @@ interface SearchFilterBarProps {
   onCategoryChange: (categoryId: string | null) => void
   onAdd: () => void
   addLabel: string
+  // D-01: parallel entry point to "Add Ingredient" — opens the photo-based
+  // bottle recognition flow (Phase 6).
+  onScanBottle: () => void
 }
 
 // Controlled name-search input plus category filter chips (INV-04).
@@ -34,6 +37,7 @@ export function SearchFilterBar({
   onCategoryChange,
   onAdd,
   addLabel,
+  onScanBottle,
 }: SearchFilterBarProps) {
   const { data: categories } = useCategories()
 
@@ -55,6 +59,13 @@ export function SearchFilterBar({
           icon={<PlusOutlined />}
           aria-label={addLabel}
           onClick={onAdd}
+          style={{ width: 48, height: 48, minWidth: 48, padding: 0 }}
+        />
+        <Button
+          type="primary"
+          icon={<CameraOutlined />}
+          aria-label="Scan bottle"
+          onClick={onScanBottle}
           style={{ width: 48, height: 48, minWidth: 48, padding: 0 }}
         />
       </div>

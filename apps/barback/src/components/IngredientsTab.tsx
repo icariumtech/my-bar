@@ -73,6 +73,11 @@ export function IngredientsTab() {
           onCategoryChange={setCategoryId}
           onAdd={openAdd}
           addLabel="Add Ingredient"
+          // TODO(06-04): wire up the full scan flow (file input →
+          // ScanBottleView → Claude Vision → prefilled AddEditIngredientView).
+          // Stubbed here only to satisfy SearchFilterBar's required prop
+          // interface added in Plan 06-03.
+          onScanBottle={() => {}}
         />
       </div>
       <IngredientList onEdit={openEdit} query={query} categoryId={categoryId} />
