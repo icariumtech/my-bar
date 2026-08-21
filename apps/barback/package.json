@@ -13,6 +13,8 @@
     "@my-bar/shared": "workspace:*",
     "@tanstack/react-query": "5.101.4",
     "antd": "6.5.4",
+    "heic2any": "0.0.4",
+    "piexifjs": "1.0.6",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-swipeable": "7.0.2"
@@ -22,6 +24,7 @@
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "16.3.2",
     "@testing-library/user-event": "14.6.3",
+    "@types/piexifjs": "1.0.0",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.4",
     "@vitejs/plugin-react": "6.0.5",
