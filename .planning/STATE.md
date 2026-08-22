@@ -5,7 +5,7 @@ milestone_name: AI Vision & Deploy
 current_phase: 06
 status: completed
 stopped_at: Phase 6 UI-SPEC approved
-last_updated: "2026-08-22T00:26:52.675Z"
+last_updated: "2026-08-22T04:22:39.908Z"
 last_activity: 2026-08-21
 last_activity_desc: Phase 06 execution started
 progress:
@@ -159,6 +159,7 @@ None yet.
 | 260818-uz8 | Fix Bartender Orders Done-clearing bug (visibleBatches status filter) and redesign OrdersTab/RecipesTab onto antd Card rows with ingredient names | 2026-08-19 | 7899298 | [260818-uz8-fix-bug-marking-a-bartender-order-as-don](./quick/260818-uz8-fix-bug-marking-a-bartender-order-as-don/) |
 | 260819-l5f | Restructure Bartender OrdersTab card body to mirror RecipesTab's row layout (name+badge top row, consolidated metadata row, ingredient row last) | 2026-08-19 | 7b35303 | [260819-l5f-make-the-bartender-orders-tab-s-card-sty](./quick/260819-l5f-make-the-bartender-orders-tab-s-card-sty/) |
 | 25 | Fix missing camera-capture hint on Scan Bottle file input (added capture=environment) — Android was only offering the gallery picker, not the camera | 2026-08-22 | 5d41d65 | — |
+| 26 | Fix overly-specific AI category names (medium-granularity prompt, existing-category reuse hint) — real scan produced 'Kentucky Straight Bourbon Whiskey' instead of 'Bourbon' | 2026-08-22 | 595875d | — |
 
 ### Roadmap Evolution
 
