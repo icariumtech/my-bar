@@ -63,7 +63,16 @@ export function IngredientsTab() {
   // onBack all clear it explicitly, see below).
   const [photoFile, setPhotoFile] = useState<File>()
   const [recognitionResult, setRecognitionResult] = useState<RecognitionResult>()
-  const fileInputRef = useRef<HTMLInputElement>(null)
+  // 260821-wia: two hidden inputs instead of one — Android's browser
+  // collapses a single `<input capture>` into a camera-only flow, so the
+  // camera and library pickers must be separate always-mounted inputs
+  // routed to explicitly by the SearchFilterBar choice UI (D-02 regression
+  // fix). lastInputRef remembers which of the two real inputs most
+  // recently fired a change event, so Retake reopens the same picker the
+  // current photo came from.
+  const cameraInputRef = useRef<HTMLInputElement>(null)
+  const libraryInputRef = useRef<HTMLInputElement>(null)
+  const lastInputRef = useRef<HTMLInputElement | null>(null)
   const recognizeBottle = useRecognizeBottle()
 
   function openAdd() {
@@ -80,11 +89,16 @@ export function IngredientsTab() {
     setView('add')
   }
 
-  function handleScanBottle() {
-    fileInputRef.current?.click()
+  function handleTakePhoto() {
+    cameraInputRef.current?.click()
+  }
+
+  function handleChooseFromLibrary() {
+    libraryInputRef.current?.click()
   }
 
   function handlePhotoSelected(e: ChangeEvent<HTMLInputElement>) {
+    lastInputRef.current = e.currentTarget
     const file = e.currentTarget.files?.[0]
     // Reset immediately so re-selecting the identical file (e.g. after a
     // Retake) still fires onChange next time.
@@ -117,7 +131,7 @@ export function IngredientsTab() {
     setPhotoFile(undefined)
     setRecognitionResult(undefined)
     setView('list')
-    fileInputRef.current?.click()
+    lastInputRef.current?.click()
   }
 
   function handleScanBack() {
@@ -146,14 +160,26 @@ export function IngredientsTab() {
 
   return (
     <>
-      {/* Always mounted (regardless of view) so fileInputRef.current stays
-          valid across the whole scan flow, including handleRetake's
-          synchronous re-open click right after a view change. */}
+      {/* Always mounted (regardless of view) so cameraInputRef/
+          libraryInputRef stay valid across the whole scan flow, including
+          handleRetake's synchronous re-open click right after a view
+          change. Two separate inputs (not one input toggling `capture`)
+          because Android's browser only offers the gallery picker when an
+          input has no capture hint at all — omitting the attribute
+          entirely on the library input (not `capture={undefined}` or "")
+          is what fixes the reported regression. */}
       <input
-        ref={fileInputRef}
+        ref={cameraInputRef}
         type="file"
         accept="image/*"
         capture="environment"
+        style={{ display: 'none' }}
+        onChange={handlePhotoSelected}
+      />
+      <input
+        ref={libraryInputRef}
+        type="file"
+        accept="image/*"
         style={{ display: 'none' }}
         onChange={handlePhotoSelected}
       />
@@ -188,7 +214,8 @@ export function IngredientsTab() {
               onCategoryChange={setCategoryId}
               onAdd={openAdd}
               addLabel="Add Ingredient"
-              onScanBottle={handleScanBottle}
+              onTakePhoto={handleTakePhoto}
+              onChooseFromLibrary={handleChooseFromLibrary}
             />
           </div>
           <IngredientList onEdit={openEdit} query={query} categoryId={categoryId} />

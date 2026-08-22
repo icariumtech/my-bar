@@ -109,9 +109,15 @@ function fixturePhotoFile() {
   return new File(['fake-bytes'], 'bottle.jpg', { type: 'image/jpeg' })
 }
 
-function selectPhoto() {
-  const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+function selectPhoto(source: 'camera' | 'library' = 'camera') {
+  const fileInput = document.querySelector(
+    source === 'camera' ? 'input[type="file"][capture]' : 'input[type="file"]:not([capture])',
+  ) as HTMLInputElement
   fireEvent.change(fileInput, { target: { files: [fixturePhotoFile()] } })
+}
+
+async function openScanChoice() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Scan bottle' }))
 }
 
 function renderTab() {
@@ -136,15 +142,61 @@ describe('IngredientsTab', () => {
     expect(await screen.findByText('Bombay Sapphire')).toBeInTheDocument()
   })
 
-  it('the hidden Scan Bottle file input carries a camera-capture hint without restricting the gallery picker (D-02)', async () => {
+  it('tapping "Scan bottle" then "Take Photo" clicks only the camera-capture input (D-02)', async () => {
     stubFetch()
     renderTab()
 
     await screen.findByText('Havana Club')
 
-    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
-    expect(fileInput).toHaveAttribute('capture', 'environment')
-    expect(fileInput).toHaveAttribute('accept', 'image/*')
+    const cameraInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement
+    const libraryInput = document.querySelector('input[type="file"]:not([capture])') as HTMLInputElement
+    const cameraClickSpy = vi.spyOn(cameraInput, 'click').mockImplementation(() => {})
+    const libraryClickSpy = vi.spyOn(libraryInput, 'click').mockImplementation(() => {})
+
+    await openScanChoice()
+    fireEvent.click(await screen.findByRole('button', { name: 'Take Photo' }))
+
+    expect(cameraClickSpy).toHaveBeenCalledTimes(1)
+    expect(libraryClickSpy).not.toHaveBeenCalled()
+
+    cameraClickSpy.mockRestore()
+    libraryClickSpy.mockRestore()
+  })
+
+  it('tapping "Scan bottle" then "Choose from Library" clicks only the non-capture input (D-02)', async () => {
+    stubFetch()
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    const cameraInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement
+    const libraryInput = document.querySelector('input[type="file"]:not([capture])') as HTMLInputElement
+    const cameraClickSpy = vi.spyOn(cameraInput, 'click').mockImplementation(() => {})
+    const libraryClickSpy = vi.spyOn(libraryInput, 'click').mockImplementation(() => {})
+
+    await openScanChoice()
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose from Library' }))
+
+    expect(libraryClickSpy).toHaveBeenCalledTimes(1)
+    expect(cameraClickSpy).not.toHaveBeenCalled()
+
+    cameraClickSpy.mockRestore()
+    libraryClickSpy.mockRestore()
+  })
+
+  it('the two hidden Scan Bottle file inputs are unambiguous: one carries capture=environment, the other has no capture attribute at all (D-02)', async () => {
+    stubFetch()
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    const cameraInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement
+    const libraryInput = document.querySelector('input[type="file"]:not([capture])') as HTMLInputElement
+
+    expect(cameraInput).toHaveAttribute('capture', 'environment')
+    expect(cameraInput).toHaveAttribute('accept', 'image/*')
+    expect(libraryInput).toHaveAttribute('accept', 'image/*')
+    expect(libraryInput).not.toHaveAttribute('capture')
   })
 
   it('typing a query into the lifted SearchFilterBar filters IngredientList by name', async () => {
@@ -186,6 +238,19 @@ describe('IngredientsTab', () => {
     expect(await screen.findByLabelText('Name')).toHaveValue('Bacardi Superior')
   })
 
+  it('selecting a photo via the library (Choose from Library) path also lands on the prefilled AddEditIngredientView (BOTTLE-01)', async () => {
+    stubFetch({ recognizeResponse: 'success' })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto('library')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('Bacardi Superior')
+  })
+
   it('a failed recognition call lands on AddEditIngredientView with recognitionError set and an empty form (BOTTLE-04)', async () => {
     stubFetch({ recognizeResponse: 'failure' })
     renderTab()
@@ -211,7 +276,7 @@ describe('IngredientsTab', () => {
     selectPhoto()
     await screen.findByRole('button', { name: 'Use this photo' })
 
-    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+    const fileInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement
     const clickSpy = vi.spyOn(fileInput, 'click').mockImplementation(() => {})
 
     fireEvent.click(screen.getByRole('button', { name: 'Retake' }))

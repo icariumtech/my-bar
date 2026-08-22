@@ -1,4 +1,5 @@
-import { Button, Input } from 'antd'
+import { useState } from 'react'
+import { Button, Input, Popover } from 'antd'
 import { CameraOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { useCategories } from '../api/useCategories.js'
 
@@ -11,7 +12,13 @@ interface SearchFilterBarProps {
   addLabel: string
   // D-01: parallel entry point to "Add Ingredient" — opens the photo-based
   // bottle recognition flow (Phase 6).
-  onScanBottle: () => void
+  // 260821-wia: tapping "Scan bottle" no longer jumps straight to a picker
+  // — it opens a choice Popover first (Take Photo / Choose from Library),
+  // since no single hidden-input `capture` configuration reliably offers
+  // both a camera and a gallery option on every mobile browser (D-02
+  // regression fix).
+  onTakePhoto: () => void
+  onChooseFromLibrary: () => void
 }
 
 // Controlled name-search input plus category filter chips (INV-04).
@@ -37,9 +44,11 @@ export function SearchFilterBar({
   onCategoryChange,
   onAdd,
   addLabel,
-  onScanBottle,
+  onTakePhoto,
+  onChooseFromLibrary,
 }: SearchFilterBarProps) {
   const { data: categories } = useCategories()
+  const [scanChoiceOpen, setScanChoiceOpen] = useState(false)
 
   return (
     <div className="flex flex-col gap-sm">
@@ -61,13 +70,44 @@ export function SearchFilterBar({
           onClick={onAdd}
           style={{ width: 48, height: 48, minWidth: 48, padding: 0 }}
         />
-        <Button
-          type="primary"
-          icon={<CameraOutlined />}
-          aria-label="Scan bottle"
-          onClick={onScanBottle}
-          style={{ width: 48, height: 48, minWidth: 48, padding: 0 }}
-        />
+        <Popover
+          trigger="click"
+          open={scanChoiceOpen}
+          onOpenChange={setScanChoiceOpen}
+          placement="bottom"
+          content={
+            <div className="flex flex-col gap-sm" style={{ minWidth: 200 }}>
+              <Button
+                type="primary"
+                block
+                style={{ minHeight: 48 }}
+                onClick={() => {
+                  setScanChoiceOpen(false)
+                  onTakePhoto()
+                }}
+              >
+                Take Photo
+              </Button>
+              <Button
+                block
+                style={{ minHeight: 48 }}
+                onClick={() => {
+                  setScanChoiceOpen(false)
+                  onChooseFromLibrary()
+                }}
+              >
+                Choose from Library
+              </Button>
+            </div>
+          }
+        >
+          <Button
+            type="primary"
+            icon={<CameraOutlined />}
+            aria-label="Scan bottle"
+            style={{ width: 48, height: 48, minWidth: 48, padding: 0 }}
+          />
+        </Popover>
       </div>
       <div
         className="flex gap-sm overflow-x-auto pb-xs"
