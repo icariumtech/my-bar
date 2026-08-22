@@ -46,6 +46,17 @@ const FIXTURE_INGREDIENTS: Ingredient[] = [
 const FIXTURE_RECOGNIZE_RESPONSE = {
   name: 'Bacardi Superior',
   categoryId: FIXTURE_CATEGORIES[0]!.id,
+  suggestedCategoryName: 'Rum',
+  note: '750ml',
+  confidence: 0.9,
+}
+
+// Quick 260822-hf4: an unmatched-category recognition — categoryId: null,
+// suggestedCategoryName carries Claude's sanitized free-text guess instead.
+const FIXTURE_RECOGNIZE_RESPONSE_UNMATCHED = {
+  name: 'Clairin Sajous',
+  categoryId: null,
+  suggestedCategoryName: 'Rhum Agricole',
   note: '750ml',
   confidence: 0.9,
 }
@@ -77,7 +88,10 @@ const FIXTURE_MATCHING_IN_STOCK: Ingredient = {
 function stubFetch({
   recognizeResponse,
   ingredients = FIXTURE_INGREDIENTS,
-}: { recognizeResponse?: 'success' | 'failure'; ingredients?: Ingredient[] } = {}) {
+}: {
+  recognizeResponse?: 'success' | 'success-unmatched' | 'failure'
+  ingredients?: Ingredient[]
+} = {}) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
@@ -129,6 +143,13 @@ function stubFetch({
           ok: true,
           status: 200,
           json: async () => FIXTURE_RECOGNIZE_RESPONSE,
+        } as Response)
+      }
+      if (recognizeResponse === 'success-unmatched') {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => FIXTURE_RECOGNIZE_RESPONSE_UNMATCHED,
         } as Response)
       }
     }
@@ -285,6 +306,20 @@ describe('IngredientsTab', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
 
     expect(await screen.findByLabelText('Name')).toHaveValue('Bacardi Superior')
+  })
+
+  it('a recognition whose category has no server-side match prefills the Category field\'s search text with the AI\'s suggestion, without auto-selecting any category', async () => {
+    stubFetch({ recognizeResponse: 'success-unmatched' })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(await screen.findByRole('combobox')).toHaveValue('Rhum Agricole')
+    expect(screen.getByLabelText('Name')).toHaveValue('Clairin Sajous')
   })
 
   it('a failed recognition call lands on AddEditIngredientView with recognitionError set and an empty form (BOTTLE-04)', async () => {

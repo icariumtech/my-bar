@@ -26,10 +26,19 @@ export const recognizeBottleInput = z.object({
 export type RecognizeBottleInput = z.infer<typeof recognizeBottleInput>
 
 // The response shape Plan 06-02/06-03's useRecognizeBottle hook consumes
-// verbatim to prefill the add-ingredient form.
+// verbatim to prefill the add-ingredient form. Revised contract (quick task
+// 260822-hf4, D-10 revision): `categoryId` is `null` when Claude's guessed
+// category name has no exact case-insensitive match against an existing
+// category (D-09 unchanged — the matching logic itself did not move).
+// `suggestedCategoryName` is always present — either the matched category's
+// canonical stored name (when `categoryId` is set) or Claude's sanitized
+// free-text guess (when `categoryId` is `null`). This replaces D-10's
+// original silent server-side auto-create with an owner-confirmation step
+// surfaced through `CategoryPicker`'s new `suggestedText` prop.
 export const recognizeBottleOutput = z.object({
   name: z.string(),
-  categoryId: z.string().uuid(),
+  categoryId: z.string().uuid().nullable(),
+  suggestedCategoryName: z.string(),
   note: z.string().optional(),
   confidence: z.number().min(0).max(1),
 })

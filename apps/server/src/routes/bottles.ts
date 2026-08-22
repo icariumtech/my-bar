@@ -65,6 +65,12 @@ export function sanitizeCategoryName(raw: string): string {
 // re-selects the now-existing category instead of erroring (mirrors
 // categories.ts's existing UNIQUE-constraint 409-translation pattern,
 // adapted here to self-heal rather than surface an error to the caller).
+// Quick task 260822-hf4: this function is no longer called by the
+// /recognize route below — auto-create was replaced with an
+// owner-confirmation step (suggestedCategoryName + CategoryPicker's
+// suggestedText prop). It remains exported and unit-tested for its
+// race-safe create semantics in case a future flow needs it, but is
+// otherwise unreferenced in this file.
 export function resolveCategoryId(
   db: typeof defaultDb,
   rawGuess: string,
@@ -188,10 +194,13 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
       const anthropicClient = opts.anthropicClient ?? getAnthropicClient()
 
       try {
-        // Quick task 260821-w92: a separate, earlier read from
-        // resolveCategoryId's own later select (not shared/cached) — feeds
-        // buildExtractionPrompt so Claude can reuse an exact-fit existing
-        // category name verbatim instead of inventing a more-specific one.
+        // Quick task 260821-w92 (updated by 260822-hf4): the ONLY category
+        // read this handler performs — feeds buildExtractionPrompt so
+        // Claude can reuse an exact-fit existing category name verbatim
+        // instead of inventing a more-specific one, AND is reused below by
+        // findCategoryMatch for the response's categoryId/
+        // suggestedCategoryName resolution. resolveCategoryId's own
+        // internal select is no longer reached from this route at all.
         const existingCategories = db.select().from(categories).all()
         const existingCategoryNames = existingCategories.map((c) => c.name)
 
@@ -228,17 +237,22 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
 
         const parsed = extraction.parsed_output
 
-        // D-09/D-10/T-06-04: sanitized, race-safe category resolution —
-        // only emit inventory:changed when a new row was actually written,
-        // since a matched-existing-category resolution makes no DB write.
-        const { categoryId, created } = resolveCategoryId(db, parsed.category)
-        if (created) {
-          app.io?.emit('inventory:changed')
-        }
+        // D-09 (unchanged): category matching still runs server-side and
+        // mirrors CategoryPicker's client-side semantics. D-10 (revised by
+        // quick task 260822-hf4): an unmatched guess is no longer
+        // auto-created — the sanitized guess is surfaced via
+        // suggestedCategoryName for owner confirmation in CategoryPicker
+        // instead of a silent write. No category row is ever written by
+        // this route anymore, so there is nothing to invalidate via
+        // inventory:changed.
+        const match = findCategoryMatch(parsed.category, existingCategories)
+        const categoryId = match ? match.id : null
+        const suggestedCategoryName = match ? match.name : sanitizeCategoryName(parsed.category)
 
         return reply.status(200).send({
           name: parsed.name.trim().slice(0, 200),
           categoryId,
+          suggestedCategoryName,
           note: formatNote({ volume: parsed.volume, abv: parsed.abv, notes: parsed.notes }),
           confidence: parsed.confidence,
         })

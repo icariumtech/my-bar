@@ -24,6 +24,14 @@ export interface AddEditIngredientViewProps {
   // BOTTLE-04: shows a dismissible error banner while leaving the form
   // open and fully usable for manual entry.
   recognitionError?: string
+  // BOTTLE-03 (revised by quick task 260822-hf4/D-10): surfaces Claude
+  // Vision's suggested category name for owner confirmation when the
+  // recognized bottle's category had no exact match server-side
+  // (`prefilled.categoryId` is absent in that case). Passed straight
+  // through to CategoryPicker's `suggestedText`; has no effect once a
+  // category is committed (matched-category prefill, edit mode, or the
+  // owner's own action).
+  suggestedCategoryName?: string
 }
 
 const nameRules = [
@@ -44,6 +52,7 @@ export function AddEditIngredientView({
   prefilled,
   confidenceWarning,
   recognitionError,
+  suggestedCategoryName,
 }: AddEditIngredientViewProps) {
   const [form] = Form.useForm<IngredientInput>()
 
@@ -137,7 +146,7 @@ export function AddEditIngredientView({
           </Form.Item>
 
           <Form.Item name="categoryId" label="Category" rules={categoryRules}>
-            <CategoryPicker />
+            <CategoryPicker suggestedText={suggestedCategoryName} />
           </Form.Item>
 
           <Form.Item name="note" label="Note" rules={noteRules}>

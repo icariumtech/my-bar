@@ -37,6 +37,7 @@ function stubFetch(onCreate?: (name: string) => { id: string; name: string }) {
 function renderPicker(props: {
   value?: string
   onChange?: (categoryId: string | undefined) => void
+  suggestedText?: string
 } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -112,5 +113,31 @@ describe('CategoryPicker', () => {
     )
     expect(postCall).toBeDefined()
     expect(JSON.parse((postCall![1] as RequestInit).body as string)).toEqual({ name: 'Vodka' })
+  })
+
+  it('when value is undefined and suggestedText is provided, pre-populates the search text with the suggestion and offers \'+ Add\' for it', async () => {
+    const fetchMock = stubFetch()
+    renderPicker({ suggestedText: 'Mezcal' })
+    await waitForCategoriesLoaded(fetchMock)
+
+    const input = screen.getByRole('combobox')
+    expect(input).toHaveValue('Mezcal')
+
+    // The option list only renders once the AutoComplete's dropdown is
+    // open — mirrors the other tests' fireEvent.change-driven open, except
+    // here the text is already prefilled so a mouseDown (antd's own
+    // dropdown-open trigger) is enough to reveal it without retyping.
+    fireEvent.mouseDown(input)
+    expect(await screen.findByTitle('+ Add "Mezcal"')).toBeInTheDocument()
+  })
+
+  it('ignores suggestedText once a value is already committed', async () => {
+    const fetchMock = stubFetch()
+    renderPicker({ value: FIXTURE_CATEGORIES[0].id, suggestedText: 'Mezcal' })
+    await waitForCategoriesLoaded(fetchMock)
+
+    await waitFor(() => {
+      expect(screen.getByRole('combobox')).toHaveValue('Rum')
+    })
   })
 })
