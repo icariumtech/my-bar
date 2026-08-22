@@ -6,8 +6,11 @@ import { IngredientList } from './IngredientList.js'
 import { SearchFilterBar } from './SearchFilterBar.js'
 import { AddEditIngredientView } from './views/AddEditIngredientView.js'
 import { ScanBottleView } from './views/ScanBottleView.js'
+import { DuplicateBottleView } from './views/DuplicateBottleView.js'
 import { convertAndRotatePhoto } from '../utils/imageConversion.js'
+import { findIngredientMatch } from '../utils/ingredientMatch.js'
 import { useRecognizeBottle } from '../api/useRecognizeBottle.js'
+import { useIngredients, useToggleStock } from '../api/useIngredients.js'
 
 type RecognitionResult = { success: true; data: RecognizeBottleOutput } | { success: false }
 
@@ -51,7 +54,7 @@ type RecognitionResult = { success: true; data: RecognizeBottleOutput } | { succ
 // — the add affordance now renders inline inside SearchFilterBar itself,
 // next to the search input, via the new onAdd/addLabel props.
 export function IngredientsTab() {
-  const [view, setView] = useState<'list' | 'scan-preview' | 'add'>('list')
+  const [view, setView] = useState<'list' | 'scan-preview' | 'add' | 'duplicate'>('list')
   const [editing, setEditing] = useState<Ingredient>()
   const [query, setQuery] = useState('')
   const [categoryId, setCategoryId] = useState<string | null>(null)
@@ -63,6 +66,12 @@ export function IngredientsTab() {
   // onBack all clear it explicitly, see below).
   const [photoFile, setPhotoFile] = useState<File>()
   const [recognitionResult, setRecognitionResult] = useState<RecognitionResult>()
+  // Quick 260822-h04: the already-in-inventory ingredient a recognized
+  // bottle name exactly (case-insensitively) matched, if any — set right
+  // before routing to 'duplicate' and cleared everywhere else
+  // recognitionResult is cleared, so a stale match never leaks into a
+  // later manual add/edit or scan session.
+  const [matchedIngredient, setMatchedIngredient] = useState<Ingredient>()
   // 260821-wia: two hidden inputs instead of one — Android's browser
   // collapses a single `<input capture>` into a camera-only flow, so the
   // camera and library pickers must be separate always-mounted inputs
@@ -74,9 +83,12 @@ export function IngredientsTab() {
   const libraryInputRef = useRef<HTMLInputElement>(null)
   const lastInputRef = useRef<HTMLInputElement | null>(null)
   const recognizeBottle = useRecognizeBottle()
+  const ingredients = useIngredients()
+  const toggleStock = useToggleStock()
 
   function openAdd() {
     setRecognitionResult(undefined)
+    setMatchedIngredient(undefined)
     setPhotoFile(undefined)
     setEditing(undefined)
     setView('add')
@@ -84,6 +96,7 @@ export function IngredientsTab() {
 
   function openEdit(ingredient: Ingredient) {
     setRecognitionResult(undefined)
+    setMatchedIngredient(undefined)
     setPhotoFile(undefined)
     setEditing(ingredient)
     setView('add')
@@ -118,10 +131,32 @@ export function IngredientsTab() {
       const base64 = await convertAndRotatePhoto(photoFile)
       const result = await recognizeBottle.mutateAsync(base64)
       setRecognitionResult({ success: true, data: result })
+      // Quick 260822-h04: catch a rescan of a bottle already in inventory
+      // before it becomes a duplicate ingredient row — route to the
+      // duplicate-confirmation screen instead of the prefilled add form.
+      const match = findIngredientMatch(result.name, ingredients.data ?? [])
+      if (match) {
+        setMatchedIngredient(match)
+        setView('duplicate')
+        return
+      }
     } catch {
       setRecognitionResult({ success: false })
-    } finally {
-      setView('add')
+    }
+    setView('add')
+  }
+
+  async function handleMarkInStock() {
+    if (!matchedIngredient) return
+    try {
+      await toggleStock.mutateAsync({ id: matchedIngredient.id, inStock: true })
+      setRecognitionResult(undefined)
+      setMatchedIngredient(undefined)
+      setView('list')
+    } catch {
+      // useToggleStock's own onError already surfaces a message.error
+      // toast — keep the duplicate-confirmation view open so the owner can
+      // retry or fall back to "Add as new anyway".
     }
   }
 
@@ -130,6 +165,7 @@ export function IngredientsTab() {
     // without ever opening AddEditIngredientView.
     setPhotoFile(undefined)
     setRecognitionResult(undefined)
+    setMatchedIngredient(undefined)
     setView('list')
     lastInputRef.current?.click()
   }
@@ -140,6 +176,7 @@ export function IngredientsTab() {
     // list; no form is ever opened, no recognition request is ever sent.
     setPhotoFile(undefined)
     setRecognitionResult(undefined)
+    setMatchedIngredient(undefined)
     setView('list')
   }
 
@@ -188,6 +225,7 @@ export function IngredientsTab() {
           ingredient={editing}
           onBack={() => {
             setRecognitionResult(undefined)
+            setMatchedIngredient(undefined)
             setView('list')
           }}
           prefilled={prefilled}
@@ -202,6 +240,22 @@ export function IngredientsTab() {
           onUsePhoto={handleUsePhoto}
           onRetake={handleRetake}
           onBack={handleScanBack}
+        />
+      )}
+      {view === 'duplicate' && matchedIngredient && (
+        <DuplicateBottleView
+          ingredient={matchedIngredient}
+          marking={toggleStock.isPending}
+          onMarkInStock={handleMarkInStock}
+          onAddAnyway={() => {
+            setMatchedIngredient(undefined)
+            setView('add')
+          }}
+          onBack={() => {
+            setRecognitionResult(undefined)
+            setMatchedIngredient(undefined)
+            setView('list')
+          }}
         />
       )}
       {view === 'list' && (
