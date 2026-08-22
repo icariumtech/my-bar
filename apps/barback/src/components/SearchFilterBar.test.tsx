@@ -26,7 +26,7 @@ function stubFetch() {
   return fetchMock
 }
 
-function renderBar(onAdd = vi.fn(), onScanBottle = vi.fn()) {
+function renderBar(onAdd = vi.fn(), onTakePhoto = vi.fn(), onChooseFromLibrary = vi.fn()) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={queryClient}>
@@ -37,7 +37,8 @@ function renderBar(onAdd = vi.fn(), onScanBottle = vi.fn()) {
         onCategoryChange={vi.fn()}
         onAdd={onAdd}
         addLabel="Add Ingredient"
-        onScanBottle={onScanBottle}
+        onTakePhoto={onTakePhoto}
+        onChooseFromLibrary={onChooseFromLibrary}
       />
     </QueryClientProvider>,
   )
@@ -78,14 +79,40 @@ describe('SearchFilterBar', () => {
     expect(scanButton).toHaveStyle({ width: '48px', height: '48px' })
   })
 
-  it('clicking the "Scan bottle" button calls onScanBottle', async () => {
+  it('tapping "Scan bottle" reveals "Take Photo" and "Choose from Library" choices', async () => {
     stubFetch()
-    const onScanBottle = vi.fn()
-    renderBar(vi.fn(), onScanBottle)
+    renderBar()
 
     const scanButton = await screen.findByRole('button', { name: 'Scan bottle' })
     fireEvent.click(scanButton)
 
-    expect(onScanBottle).toHaveBeenCalledTimes(1)
+    expect(await screen.findByRole('button', { name: 'Take Photo' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Choose from Library' })).toBeInTheDocument()
+  })
+
+  it('tapping "Scan bottle" then "Take Photo" calls onTakePhoto and not onChooseFromLibrary', async () => {
+    stubFetch()
+    const onTakePhoto = vi.fn()
+    const onChooseFromLibrary = vi.fn()
+    renderBar(vi.fn(), onTakePhoto, onChooseFromLibrary)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan bottle' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Take Photo' }))
+
+    expect(onTakePhoto).toHaveBeenCalledTimes(1)
+    expect(onChooseFromLibrary).not.toHaveBeenCalled()
+  })
+
+  it('tapping "Scan bottle" then "Choose from Library" calls onChooseFromLibrary and not onTakePhoto', async () => {
+    stubFetch()
+    const onTakePhoto = vi.fn()
+    const onChooseFromLibrary = vi.fn()
+    renderBar(vi.fn(), onTakePhoto, onChooseFromLibrary)
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Scan bottle' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose from Library' }))
+
+    expect(onChooseFromLibrary).toHaveBeenCalledTimes(1)
+    expect(onTakePhoto).not.toHaveBeenCalled()
   })
 })
