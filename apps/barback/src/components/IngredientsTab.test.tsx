@@ -136,6 +136,17 @@ describe('IngredientsTab', () => {
     expect(await screen.findByText('Bombay Sapphire')).toBeInTheDocument()
   })
 
+  it('the hidden Scan Bottle file input carries a camera-capture hint without restricting the gallery picker (D-02)', async () => {
+    stubFetch()
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement
+    expect(fileInput).toHaveAttribute('capture', 'environment')
+    expect(fileInput).toHaveAttribute('accept', 'image/*')
+  })
+
   it('typing a query into the lifted SearchFilterBar filters IngredientList by name', async () => {
     stubFetch()
     renderTab()
