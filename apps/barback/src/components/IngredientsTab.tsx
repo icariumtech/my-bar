@@ -183,7 +183,15 @@ export function IngredientsTab() {
   const prefilled = recognitionResult?.success
     ? {
         name: recognitionResult.data.name,
-        categoryId: recognitionResult.data.categoryId,
+        // Quick 260822-hf4: RecognizeBottleOutput.categoryId is
+        // string | null (D-10 revision — an unmatched guess no longer
+        // auto-creates), but Partial<IngredientInput>'s categoryId field is
+        // string | undefined (not nullable) — the key must be entirely
+        // omitted, never set to a literal null, so the form's categoryId
+        // field is left untouched rather than committed to null.
+        ...(recognitionResult.data.categoryId
+          ? { categoryId: recognitionResult.data.categoryId }
+          : {}),
         note: recognitionResult.data.note,
       }
     : undefined
@@ -194,6 +202,13 @@ export function IngredientsTab() {
     recognitionResult && !recognitionResult.success
       ? "Couldn't recognize this bottle. Please enter details manually."
       : undefined
+  // Quick 260822-hf4: always derived when a recognition succeeded — passed
+  // through to AddEditIngredientView/CategoryPicker as the uncommitted
+  // prefill text, whether or not the category matched server-side (D-09's
+  // matched-category display name, or D-10's sanitized unmatched guess).
+  const suggestedCategoryName = recognitionResult?.success
+    ? recognitionResult.data.suggestedCategoryName
+    : undefined
 
   return (
     <>
@@ -231,6 +246,7 @@ export function IngredientsTab() {
           prefilled={prefilled}
           confidenceWarning={confidenceWarning}
           recognitionError={recognitionError}
+          suggestedCategoryName={suggestedCategoryName}
         />
       )}
       {view === 'scan-preview' && photoFile && (
