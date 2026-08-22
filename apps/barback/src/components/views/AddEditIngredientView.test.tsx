@@ -26,6 +26,18 @@ function stubFetch() {
         json: async () => [FIXTURE_CATEGORY],
       } as Response)
     }
+    if (url === '/api/categories' && method === 'POST') {
+      // Echoes back whatever name the request sent, mirroring
+      // CategoryPicker.test.tsx's own stubFetch precedent.
+      return Promise.resolve({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          id: '55555555-5555-5555-5555-555555555555',
+          name: JSON.parse(init!.body as string).name,
+        }),
+      } as Response)
+    }
     if (url === '/api/ingredients' && method === 'POST') {
       return Promise.resolve({
         ok: true,
@@ -46,6 +58,7 @@ function renderView(props: {
   prefilled?: Partial<{ name: string; categoryId: string; note?: string }>
   confidenceWarning?: boolean
   recognitionError?: string
+  suggestedCategoryName?: string
 }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -163,5 +176,139 @@ describe('AddEditIngredientView', () => {
     fireEvent.click(closeButton as Element)
 
     expect(screen.getByLabelText('Name')).toHaveValue('My Typed Value')
+  })
+
+  it('when prefilled.categoryId is absent and suggestedCategoryName is provided, pre-populates the Category field without committing any category, and blocks Save until the owner acts', async () => {
+    const fetchMock = stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Del Maguey Vida', note: '750ml' },
+      suggestedCategoryName: 'Mezcal',
+    })
+
+    expect(screen.getByRole('combobox')).toHaveValue('Mezcal')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    expect(await screen.findByText('Category is required')).toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          url === '/api/ingredients' && (init as RequestInit | undefined)?.method === 'POST',
+      ),
+    ).toBe(false)
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          url === '/api/categories' && (init as RequestInit | undefined)?.method === 'POST',
+      ),
+    ).toBe(false)
+  })
+
+  it("the owner can approve the pre-typed suggestion via the existing '+ Add' action, then save (approve-as-is)", async () => {
+    const fetchMock = stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Del Maguey Vida', note: '750ml' },
+      suggestedCategoryName: 'Mezcal',
+    })
+
+    const combobox = screen.getByRole('combobox')
+    fireEvent.mouseDown(combobox)
+    fireEvent.click(await screen.findByTitle('+ Add "Mezcal"'))
+
+    // handleSelect's CREATE_OPTION_VALUE branch awaits createCategory's
+    // mutateAsync before calling onChange — the categoryId field commits
+    // asynchronously, a beat after this click event handler returns. Retry
+    // the Save click until the field is valid and the ingredient POST
+    // actually fires, rather than assuming a single synchronous click
+    // lands after an async commit.
+    await waitFor(() => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === '/api/ingredients' && (init as RequestInit | undefined)?.method === 'POST',
+        ),
+      ).toBe(true)
+    })
+
+    const createCall = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        url === '/api/categories' && (init as RequestInit | undefined)?.method === 'POST',
+    )
+    const ingredientCall = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        url === '/api/ingredients' && (init as RequestInit | undefined)?.method === 'POST',
+    )
+    expect(createCall).toBeDefined()
+    expect(ingredientCall).toBeDefined()
+    // stubFetch's POST /api/categories branch always returns this fixed id.
+    const createdId = '55555555-5555-5555-5555-555555555555'
+    const ingredientBody = JSON.parse((ingredientCall![1] as RequestInit).body as string) as {
+      categoryId: string
+    }
+    expect(ingredientBody.categoryId).toBe(createdId)
+  })
+
+  it('the owner can edit the pre-typed suggestion into a different new name before creating it (edit-then-create)', async () => {
+    const fetchMock = stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Del Maguey Vida', note: '750ml' },
+      suggestedCategoryName: 'Mezcal',
+    })
+
+    const combobox = screen.getByRole('combobox')
+    fireEvent.change(combobox, { target: { value: 'Mezcal Joven' } })
+
+    expect(await screen.findByTitle('+ Add "Mezcal Joven"')).toBeInTheDocument()
+    expect(screen.queryByTitle('+ Add "Mezcal"')).not.toBeInTheDocument()
+
+    fireEvent.click(await screen.findByTitle('+ Add "Mezcal Joven"'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => {
+      const createCall = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          url === '/api/categories' && (init as RequestInit | undefined)?.method === 'POST',
+      )
+      expect(createCall).toBeDefined()
+      expect(JSON.parse((createCall![1] as RequestInit).body as string)).toEqual({
+        name: 'Mezcal Joven',
+      })
+    })
+  })
+
+  it('the owner can clear the pre-typed suggestion and pick a different existing category instead (pick existing)', async () => {
+    const fetchMock = stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Del Maguey Vida', note: '750ml' },
+      suggestedCategoryName: 'Mezcal',
+    })
+
+    // Type a partial (not exact) match — same reasoning as the pre-existing
+    // "submitting a valid new ingredient" test above: typing the exact full
+    // category name would make the AutoComplete's own display-wrapper title
+    // collide with the real dropdown option's title, making findByTitle
+    // ambiguous.
+    const combobox = screen.getByRole('combobox')
+    fireEvent.change(combobox, { target: { value: 'Ru' } })
+    fireEvent.click(await screen.findByTitle('Rum'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => {
+      const ingredientCall = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          url === '/api/ingredients' && (init as RequestInit | undefined)?.method === 'POST',
+      )
+      expect(ingredientCall).toBeDefined()
+      const ingredientBody = JSON.parse((ingredientCall![1] as RequestInit).body as string) as {
+        categoryId: string
+      }
+      expect(ingredientBody.categoryId).toBe(FIXTURE_CATEGORY.id)
+    })
   })
 })
