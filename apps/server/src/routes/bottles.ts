@@ -112,8 +112,52 @@ export function formatNote({
   return parts.join(' • ').slice(0, 200)
 }
 
-const EXTRACTION_PROMPT =
-  'Identify the brand/product name, a free-text liquor category, the volume/size, the ABV, and any visible tasting notes from the bottle label in this photo. Self-report a confidence score from 0.0 to 1.0, using a lower score when the label is blurry, partially obscured, or ambiguous.'
+// Illustrative (non-exhaustive, non-exclusive) examples of the target
+// medium-granularity category style — the way a home bar owner would
+// casually describe a bottle, not its full legal/regulatory label
+// designation. Claude should use judgment for a style not listed here
+// rather than force-fitting it into this list.
+const CATEGORY_EXAMPLES = [
+  'Vodka',
+  'Gin',
+  'Rum',
+  'Tequila',
+  'Mezcal',
+  'Bourbon',
+  'Rye',
+  'Scotch',
+  'Irish Whiskey',
+  'Blended Whiskey',
+  'Brandy',
+  'Cognac',
+  'Liqueur',
+  'Vermouth',
+  'Amaro',
+  'Wine',
+  'Bitters',
+].join(', ')
+
+// Fix for the "Old Grand-Dad Bonded" incident (quick task 260821-w92): a
+// too-specific Claude guess (e.g. "Kentucky Straight Bourbon Whiskey") never
+// exact-matches an existing "Bourbon" category row (D-09), silently
+// auto-creating a bloat row (D-10). This prompt asks for medium-granularity,
+// common-style category names only, and offers existing category names back
+// to Claude so an exact-fit bottle reuses the existing name verbatim.
+export function buildExtractionPrompt(existingCategoryNames: string[]): string {
+  const base =
+    'Identify the brand/product name, the volume/size, the ABV, and any visible tasting notes from the bottle label in this photo. Self-report a confidence score from 0.0 to 1.0, using a lower score when the label is blurry, partially obscured, or ambiguous.\n\n' +
+    'Also identify a free-text liquor category. Use a common spirit/style name at medium granularity — the way a home bar owner would casually describe the bottle, not its full legal/regulatory label designation. Omit legal or regulatory qualifiers from the category name itself (e.g. no "Straight", "Bonded", "Kentucky", proof/ABV callouts, or regional/appellation terms) — for example, use "Bourbon" rather than "Kentucky Straight Bourbon Whiskey" or "100 Proof Bonded Bourbon". ' +
+    `Illustrative (non-exhaustive, non-exclusive) examples of this granularity: ${CATEGORY_EXAMPLES}. Use your judgment for a style not listed here rather than forcing it into this list.`
+
+  if (existingCategoryNames.length === 0) {
+    return base
+  }
+
+  return (
+    base +
+    ` Existing categories already in use: ${existingCategoryNames.join(', ')}. If the bottle genuinely fits one of these exactly, reuse that exact name verbatim rather than inventing a new, more specific name.`
+  )
+}
 
 // POST /api/bottles/recognize — the server-side Claude Vision recognition
 // endpoint (BOTTLE-02, T-06-02/T-06-03). This is the tracer slice for
@@ -163,7 +207,7 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
                     data: request.body.photo,
                   },
                 },
-                { type: 'text', text: EXTRACTION_PROMPT },
+                { type: 'text', text: buildExtractionPrompt([]) },
               ],
             },
           ],

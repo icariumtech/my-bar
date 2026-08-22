@@ -4,7 +4,7 @@ import { serializerCompiler, validatorCompiler } from '@fastify/type-provider-zo
 import { eq } from 'drizzle-orm'
 import { createTestDb } from '../db/test-helpers.js'
 import { categories } from '../db/schema.js'
-import { bottlesRoutes, findCategoryMatch, resolveCategoryId } from './bottles.js'
+import { bottlesRoutes, buildExtractionPrompt, findCategoryMatch, resolveCategoryId } from './bottles.js'
 import type { AnthropicVisionClient } from './bottles.js'
 
 describe('POST /api/bottles/recognize', () => {
@@ -224,5 +224,40 @@ describe('findCategoryMatch', () => {
     const categoryRows = [{ id: '1', name: 'Rum' }]
     expect(findCategoryMatch('rum', categoryRows)).toEqual({ id: '1', name: 'Rum' })
     expect(findCategoryMatch('gin', categoryRows)).toBeUndefined()
+  })
+})
+
+describe('buildExtractionPrompt', () => {
+  it('asks for brand/product name, volume/size, ABV, tasting notes, confidence, and medium-granularity category guidance with illustrative examples', () => {
+    const prompt = buildExtractionPrompt([])
+
+    expect(prompt).toContain('brand')
+    expect(prompt).toContain('volume')
+    expect(prompt).toContain('ABV')
+    expect(prompt).toContain('tasting notes')
+    expect(prompt).toContain('confidence')
+    expect(prompt.toLowerCase()).toContain('blurry')
+    expect(prompt).toContain('Bourbon')
+    expect(prompt).toContain('Vodka')
+    // Explicitly instructs omitting legal/regulatory qualifiers from the
+    // category name — the worked contrast example is expected to mention
+    // "Kentucky Straight Bourbon Whiskey" as the thing NOT to produce.
+    expect(prompt.toLowerCase()).toContain('legal')
+    expect(prompt).toContain('rather than')
+  })
+
+  it('does not include an "existing categories" clause or dangling header when the array is empty', () => {
+    const prompt = buildExtractionPrompt([])
+
+    expect(prompt.toLowerCase()).not.toContain('existing categor')
+  })
+
+  it('includes existing category names verbatim and instructs Claude to reuse an exact match', () => {
+    const prompt = buildExtractionPrompt(['Rum', 'Bourbon'])
+
+    expect(prompt).toContain('Rum')
+    expect(prompt).toContain('Bourbon')
+    expect(prompt.toLowerCase()).toContain('reuse')
+    expect(prompt.toLowerCase()).toContain('verbatim')
   })
 })
