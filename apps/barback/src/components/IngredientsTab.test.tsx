@@ -50,9 +50,34 @@ const FIXTURE_RECOGNIZE_RESPONSE = {
   confidence: 0.9,
 }
 
+// Quick 260822-h04: two additional fixture ingredients used only by the
+// duplicate-detection tests below — one differs in case only from
+// FIXTURE_RECOGNIZE_RESPONSE.name (proves case-insensitive matching), the
+// other is an exact-case match already in stock (proves the no-op state).
+// Neither is included in the default FIXTURE_INGREDIENTS list, so the
+// file's pre-existing "no match" recognition tests are unaffected.
+const FIXTURE_MATCHING_NOT_IN_STOCK: Ingredient = {
+  id: 'aaaaaaaa-3333-3333-3333-333333333333',
+  name: 'bacardi superior',
+  categoryId: FIXTURE_CATEGORIES[0]!.id,
+  categoryName: 'Rum',
+  note: null,
+  inStock: false,
+}
+
+const FIXTURE_MATCHING_IN_STOCK: Ingredient = {
+  id: 'aaaaaaaa-4444-4444-4444-444444444444',
+  name: 'Bacardi Superior',
+  categoryId: FIXTURE_CATEGORIES[0]!.id,
+  categoryName: 'Rum',
+  note: null,
+  inStock: true,
+}
+
 function stubFetch({
   recognizeResponse,
-}: { recognizeResponse?: 'success' | 'failure' } = {}) {
+  ingredients = FIXTURE_INGREDIENTS,
+}: { recognizeResponse?: 'success' | 'failure'; ingredients?: Ingredient[] } = {}) {
   const fetchMock = vi.fn((url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
 
@@ -60,7 +85,7 @@ function stubFetch({
       return Promise.resolve({
         ok: true,
         status: 200,
-        json: async () => FIXTURE_INGREDIENTS,
+        json: async () => ingredients,
       } as Response)
     }
 
@@ -77,6 +102,17 @@ function stubFetch({
         ok: true,
         status: 201,
         json: async () => FIXTURE_INGREDIENTS[0],
+      } as Response)
+    }
+
+    const stockMatch = url.match(/^\/api\/ingredients\/([^/]+)\/stock$/)
+    if (stockMatch && method === 'PATCH') {
+      const matched = ingredients.find((i) => i.id === stockMatch[1])
+      const patch = JSON.parse((init?.body as string) ?? '{}') as { inStock: boolean }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ ...matched, inStock: patch.inStock }),
       } as Response)
     }
 
@@ -325,5 +361,88 @@ describe('IngredientsTab', () => {
     expect(
       screen.queryByText("Couldn't recognize this bottle. Please enter details manually."),
     ).not.toBeInTheDocument()
+  })
+
+  it('a recognition matching an existing ingredient (case-insensitive) lands on the duplicate-confirmation screen instead of the add form (BOTTLE-01)', async () => {
+    stubFetch({
+      recognizeResponse: 'success',
+      ingredients: [...FIXTURE_INGREDIENTS, FIXTURE_MATCHING_NOT_IN_STOCK],
+    })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(
+      await screen.findByText('This bottle is already in your inventory'),
+    ).toBeInTheDocument()
+    expect(screen.queryByLabelText('Name')).not.toBeInTheDocument()
+  })
+
+  it('"Mark in stock" from the duplicate-confirmation screen sends PATCH /api/ingredients/:id/stock with { inStock: true } for the matched id', async () => {
+    const fetchMock = stubFetch({
+      recognizeResponse: 'success',
+      ingredients: [...FIXTURE_INGREDIENTS, FIXTURE_MATCHING_NOT_IN_STOCK],
+    })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+    await screen.findByText('This bottle is already in your inventory')
+
+    fireEvent.click(screen.getByRole('button', { name: /Mark in stock/ }))
+
+    await screen.findByText('Havana Club')
+
+    const stockCall = fetchMock.mock.calls.find(
+      ([url]) => url === `/api/ingredients/${FIXTURE_MATCHING_NOT_IN_STOCK.id}/stock`,
+    )
+    expect(stockCall).toBeDefined()
+    const [, init] = stockCall!
+    expect(init?.method).toBe('PATCH')
+    expect(JSON.parse(init?.body as string)).toEqual({ inStock: true })
+  })
+
+  it('when the matched ingredient is already in stock, the duplicate-confirmation screen shows a no-op state and sends no PATCH .../stock request', async () => {
+    const fetchMock = stubFetch({
+      recognizeResponse: 'success',
+      ingredients: [...FIXTURE_INGREDIENTS, FIXTURE_MATCHING_IN_STOCK],
+    })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(
+      await screen.findByText('This bottle is already in your inventory'),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Mark in stock/ })).not.toBeInTheDocument()
+    expect(
+      fetchMock.mock.calls.some(([url]) => String(url).endsWith('/stock')),
+    ).toBe(false)
+  })
+
+  it('"Add as new anyway" from the duplicate-confirmation screen proceeds to the same prefilled add form a non-duplicate scan would show', async () => {
+    stubFetch({
+      recognizeResponse: 'success',
+      ingredients: [...FIXTURE_INGREDIENTS, FIXTURE_MATCHING_NOT_IN_STOCK],
+    })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+    await screen.findByText('This bottle is already in your inventory')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add as new anyway' }))
+
+    expect(await screen.findByLabelText('Name')).toHaveValue('Bacardi Superior')
   })
 })
