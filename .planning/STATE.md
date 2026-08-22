@@ -5,7 +5,7 @@ milestone_name: AI Vision & Deploy
 current_phase: 06
 status: completed
 stopped_at: Phase 6 UI-SPEC approved
-last_updated: "2026-08-22T17:31:57.451Z"
+last_updated: "2026-08-22T17:58:08.502Z"
 last_activity: 2026-08-21
 last_activity_desc: Phase 06 execution started
 progress:
@@ -163,6 +163,7 @@ None yet.
 | 27 | Fix Scan Bottle to offer Take Photo / Choose from Library choice (two hidden inputs + antd Popover) — single capture=environment input made Android skip straight to camera, never offering gallery | 2026-08-22 | fee1bc2 | — |
 | 28 | Fix silent recognition-skip bug — canvas rotation failure now degrades to unrotated photo instead of aborting before the Vision request is ever sent | 2026-08-22 | 97cc9a8 | — |
 | 29 | Add duplicate-bottle detection to Scan Bottle — rescanning an already-inventoried bottle offers Mark In Stock instead of creating a duplicate ingredient | 2026-08-22 | 21489eb | — |
+| 30 | Replace silent auto-create of new categories with owner confirmation (D-10 revision) — unmatched category names now prefill CategoryPicker's search text for edit/approve/pick-existing instead of auto-creating server-side | 2026-08-22 | 976580b | — |
 
 ### Roadmap Evolution
 
