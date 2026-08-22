@@ -129,4 +129,30 @@ describe('convertAndRotatePhoto', () => {
     await expect(convertAndRotatePhoto(jpegFile())).resolves.toEqual(expect.any(String))
     expect(getContextSpy).not.toHaveBeenCalled()
   })
+
+  it('degrades to the unrotated base64 (never rejects) when canvas rotation fails via Image.onerror', async () => {
+    mockedPiexifLoad.mockReturnValue(orientationExif(1))
+    const unrotated = await convertAndRotatePhoto(jpegFile())
+
+    class FailingImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      naturalWidth = 100
+      naturalHeight = 200
+      set src(_value: string) {
+        this.onerror?.()
+      }
+    }
+    vi.stubGlobal('Image', FailingImage)
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mockedPiexifLoad.mockReturnValue(orientationExif(6))
+
+    const result = await convertAndRotatePhoto(jpegFile())
+
+    expect(result).toBe(unrotated)
+    expect(consoleErrorSpy).toHaveBeenCalled()
+
+    consoleErrorSpy.mockRestore()
+  })
 })
