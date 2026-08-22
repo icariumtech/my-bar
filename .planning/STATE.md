@@ -5,7 +5,7 @@ milestone_name: AI Vision & Deploy
 current_phase: 06
 status: completed
 stopped_at: Phase 6 UI-SPEC approved
-last_updated: "2026-08-22T04:35:24.228Z"
+last_updated: "2026-08-22T17:13:07.033Z"
 last_activity: 2026-08-21
 last_activity_desc: Phase 06 execution started
 progress:
@@ -161,6 +161,7 @@ None yet.
 | 25 | Fix missing camera-capture hint on Scan Bottle file input (added capture=environment) — Android was only offering the gallery picker, not the camera | 2026-08-22 | 5d41d65 | — |
 | 26 | Fix overly-specific AI category names (medium-granularity prompt, existing-category reuse hint) — real scan produced 'Kentucky Straight Bourbon Whiskey' instead of 'Bourbon' | 2026-08-22 | 595875d | — |
 | 27 | Fix Scan Bottle to offer Take Photo / Choose from Library choice (two hidden inputs + antd Popover) — single capture=environment input made Android skip straight to camera, never offering gallery | 2026-08-22 | fee1bc2 | — |
+| 28 | Fix silent recognition-skip bug — canvas rotation failure now degrades to unrotated photo instead of aborting before the Vision request is ever sent | 2026-08-22 | 97cc9a8 | — |
 
 ### Roadmap Evolution
 
