@@ -188,6 +188,13 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
       const anthropicClient = opts.anthropicClient ?? getAnthropicClient()
 
       try {
+        // Quick task 260821-w92: a separate, earlier read from
+        // resolveCategoryId's own later select (not shared/cached) — feeds
+        // buildExtractionPrompt so Claude can reuse an exact-fit existing
+        // category name verbatim instead of inventing a more-specific one.
+        const existingCategories = db.select().from(categories).all()
+        const existingCategoryNames = existingCategories.map((c) => c.name)
+
         const extraction = await anthropicClient.messages.parse({
           model: 'claude-sonnet-5',
           max_tokens: 1024,
@@ -207,7 +214,7 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
                     data: request.body.photo,
                   },
                 },
-                { type: 'text', text: buildExtractionPrompt([]) },
+                { type: 'text', text: buildExtractionPrompt(existingCategoryNames) },
               ],
             },
           ],

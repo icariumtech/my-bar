@@ -217,6 +217,31 @@ describe('POST /api/bottles/recognize', () => {
 
     expect(res.statusCode).toBe(413)
   })
+
+  it('queries existing categories and passes their names into the Claude request prompt', async () => {
+    seedCategory('Rum')
+    seedCategory('Bourbon')
+    const parse = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      parsed_output: { name: 'Bacardi Superior', category: 'Rum', confidence: 0.9 },
+    })
+    const app = buildTestApp({ messages: { parse } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bottles/recognize',
+      payload: { photo: 'ZmFrZS1iYXNlNjQ=' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(parse).toHaveBeenCalledTimes(1)
+    const callArgs = parse.mock.calls[0][0] as {
+      messages: { content: { type: string; text?: string }[] }[]
+    }
+    const textPart = callArgs.messages[0].content.find((part) => part.type === 'text')
+    expect(textPart?.text).toContain('Rum')
+    expect(textPart?.text).toContain('Bourbon')
+  })
 })
 
 describe('findCategoryMatch', () => {
