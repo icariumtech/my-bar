@@ -29,8 +29,19 @@ function blobToBase64(blob: Blob): Promise<string> {
 
 // Rotates a base64 JPEG by `degrees` (90/180/270) via canvas transform and
 // re-encodes it, returning a fresh base64 string (no `data:` prefix).
+//
+// Never rejects: any internal failure (image failing to load, no 2D canvas
+// context, canvas failing to encode, or the re-encoded blob failing to read
+// back to base64) degrades to resolving with the original unrotated base64
+// instead, logged via console.error for diagnosis. This mirrors the EXIF-read
+// step's "never crash the flow" contract in convertAndRotatePhoto below —
+// without it, a rare canvas failure would reject convertAndRotatePhoto's
+// promise before IngredientsTab.tsx's handleUsePhoto ever calls
+// recognizeBottle.mutateAsync(), so the loading spinner never renders and the
+// UI jumps straight to the "couldn't recognize this bottle" fallback with no
+// request ever sent.
 function rotateBase64Jpeg(base64: string, degrees: number): Promise<string> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const img = new Image()
 
     img.onload = () => {
@@ -41,7 +52,8 @@ function rotateBase64Jpeg(base64: string, degrees: number): Promise<string> {
 
       const ctx = canvas.getContext('2d')
       if (!ctx) {
-        reject(new Error('Canvas 2D context unavailable'))
+        console.error('rotateBase64Jpeg: canvas 2D context unavailable, degrading to unrotated photo', { degrees })
+        resolve(base64)
         return
       }
 
@@ -52,17 +64,29 @@ function rotateBase64Jpeg(base64: string, degrees: number): Promise<string> {
       canvas.toBlob(
         (rotatedBlob) => {
           if (!rotatedBlob) {
-            reject(new Error('Canvas failed to encode rotated image'))
+            console.error('rotateBase64Jpeg: canvas failed to encode rotated image, degrading to unrotated photo', {
+              degrees,
+            })
+            resolve(base64)
             return
           }
-          blobToBase64(rotatedBlob).then(resolve, reject)
+          blobToBase64(rotatedBlob).then(resolve, (err) => {
+            console.error('rotateBase64Jpeg: failed to re-encode rotated blob to base64, degrading to unrotated photo', {
+              degrees,
+              err,
+            })
+            resolve(base64)
+          })
         },
         'image/jpeg',
         0.8,
       )
     }
 
-    img.onerror = () => reject(new Error('Failed to load image for rotation'))
+    img.onerror = () => {
+      console.error('rotateBase64Jpeg: failed to load image for rotation, degrading to unrotated photo', { degrees })
+      resolve(base64)
+    }
     img.src = `data:image/jpeg;base64,${base64}`
   })
 }
