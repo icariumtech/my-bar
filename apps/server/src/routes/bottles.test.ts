@@ -58,6 +58,7 @@ describe('POST /api/bottles/recognize', () => {
     expect(body).toMatchObject({
       name: 'Bacardi Superior',
       categoryId: rumId,
+      suggestedCategoryName: 'Rum',
       note: '750ml • 40% • Light, smooth',
       confidence: 0.92,
     })
@@ -95,7 +96,7 @@ describe('POST /api/bottles/recognize', () => {
     expect(JSON.stringify(body)).not.toContain('secret upstream failure detail')
   })
 
-  it('auto-creates a sanitized new category when no existing category matches, and emits inventory:changed', async () => {
+  it('does not create a category when no existing category matches — returns categoryId: null and the sanitized suggestedCategoryName instead', async () => {
     const parse = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
       parsed_output: {
@@ -105,9 +106,6 @@ describe('POST /api/bottles/recognize', () => {
       },
     })
     const app = buildTestApp({ messages: { parse } })
-    // No socket hub registered in this bare-Fastify test app — app.io is
-    // undefined, so the optional-chaining emit must not throw (mirrors
-    // ingredients.ts's own precedent).
 
     const res = await app.inject({
       method: 'POST',
@@ -118,15 +116,12 @@ describe('POST /api/bottles/recognize', () => {
     expect(res.statusCode).toBe(200)
     const body = res.json()
 
-    const [created] = testDb.db
-      .select()
-      .from(categories)
-      .where(eq(categories.id, body.categoryId))
-      .all()
-    expect(created?.name).toBe('mezcal')
+    expect(body.categoryId).toBeNull()
+    expect(body.suggestedCategoryName).toBe('mezcal')
+    expect(testDb.db.select().from(categories).all()).toHaveLength(0)
   })
 
-  it('names an auto-created category "Uncategorized" when the Claude guess is whitespace-only', async () => {
+  it('returns suggestedCategoryName "Uncategorized" and categoryId: null when the Claude guess is whitespace-only, creating nothing', async () => {
     const parse = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
       parsed_output: { name: 'Mystery Bottle', category: '   ', confidence: 0.4 },
@@ -141,15 +136,12 @@ describe('POST /api/bottles/recognize', () => {
 
     expect(res.statusCode).toBe(200)
     const body = res.json()
-    const [created] = testDb.db
-      .select()
-      .from(categories)
-      .where(eq(categories.id, body.categoryId))
-      .all()
-    expect(created?.name).toBe('Uncategorized')
+    expect(body.categoryId).toBeNull()
+    expect(body.suggestedCategoryName).toBe('Uncategorized')
+    expect(testDb.db.select().from(categories).all()).toHaveLength(0)
   })
 
-  it('slices an over-long Claude category guess to 60 characters on auto-create', async () => {
+  it('slices an over-long Claude category guess to 60 characters in suggestedCategoryName, creating nothing', async () => {
     const longGuess = 'x'.repeat(90)
     const parse = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
@@ -165,12 +157,9 @@ describe('POST /api/bottles/recognize', () => {
 
     expect(res.statusCode).toBe(200)
     const body = res.json()
-    const [created] = testDb.db
-      .select()
-      .from(categories)
-      .where(eq(categories.id, body.categoryId))
-      .all()
-    expect(created?.name).toHaveLength(60)
+    expect(body.categoryId).toBeNull()
+    expect(body.suggestedCategoryName).toHaveLength(60)
+    expect(testDb.db.select().from(categories).all()).toHaveLength(0)
   })
 
   it('matches an existing category via Unicode-aware case-insensitive equality (encoding edge case)', async () => {
@@ -192,6 +181,7 @@ describe('POST /api/bottles/recognize', () => {
     expect(res.statusCode).toBe(200)
     const body = res.json()
     expect(body.categoryId).toBe(rhumId)
+    expect(body.suggestedCategoryName).toBe('Rhum Blanc')
 
     const allCategories = testDb.db.select().from(categories).all()
     expect(allCategories).toHaveLength(1)
