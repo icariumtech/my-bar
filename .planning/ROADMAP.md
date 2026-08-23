@@ -119,3 +119,21 @@ Phases execute in numeric order: 1 → 2 → 2.1 → 3 → 4 → 5 → 6 → 7
 | 5. Docker Containerization | v1.1 | 2/2 | Complete    | 2026-08-20 |
 | 6. AI Bottle Photo Recognition | v1.1 | 4/4 | Complete   | 2026-08-21 |
 | 7. MCP Server for Recipe/Inventory Management | v1.1 | 0/TBD | Not started | - |
+
+### Phase 8: AI Bottle Web Lookup & Verification
+
+**Goal:** [To be planned] — give Claude Vision the ability to look something up (web search or similar) about a scanned bottle, rather than relying solely on what it can read off the label in the photo
+**Requirements**: TBD
+**Depends on:** Phase 6 (AI Bottle Photo Recognition — this extends that recognition pipeline)
+**Milestone:** Not yet assigned — created 2026-08-23 from a live discussion during Phase 6 usage; not currently part of v1.1's Phase 5-7 scope. Owner may pull this into v1.1, or it may land in a later milestone — decide at discuss/plan time.
+**Plans:** 0 plans
+
+**Notes (seed for discussion, not locked):**
+- Motivating question from the owner: "is the detection just AI parsing the label itself, or is it accessing the internet to look up the bottle?" — currently it's pure label-parsing (Claude Sonnet 5 Vision reading the photo, zero internet/tool access), which is why category names and label details are exactly what's printed rather than cross-checked against anything (e.g. "Kentucky Straight Bourbon Whiskey" instead of "Bourbon").
+- Candidate capability: give Claude a web-search tool during bottle recognition to verify/enrich the label-read extraction (e.g. confirm the product name/category against real product info, fill gaps a blurry or partial-label photo leaves blank).
+- Possibly related to an existing **deferred idea from Phase 6's discuss-phase** (see `.planning/phases/06-ai-bottle-photo-recognition/06-CONTEXT.md` `<deferred>`): web-searching for an official product photo to attach to the ingredient (plus a backfill pass over existing ingredients). That deferred idea is about fetching a product *photo*; this phase is about verifying/enriching the *identification* itself — related but distinct capabilities. Worth deciding at discuss-phase whether these fold into one phase or stay separate.
+- Not yet discussed: whether "look up" means Claude's own web-search tool use during the recognition call, a separate lookup step/service, cost/latency tradeoffs of an extra network hop per scan, or how to handle a lookup that finds nothing (must degrade gracefully to today's label-only behavior, never block the existing flow).
+
+**Plans:**
+
+- [ ] TBD (run /gsd-plan-phase 8 to break down)

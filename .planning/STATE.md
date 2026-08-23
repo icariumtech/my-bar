@@ -174,6 +174,7 @@ None yet.
 - Phase 6 added: AI Bottle Photo Recognition (replaces UPC barcode scanning — UPC databases with usable alcohol coverage are mostly paid/rate-limited; reuses the Claude Vision + structured-output pattern already planned for recipe-photo import)
 - Phase 7 added: MCP Server for Recipe/Inventory Management (standalone MCP server delegating to the existing REST API, modeled on janus-console's mcp_server.py — lets Claude Code create recipes from links/videos and manage inventory directly)
 - v1.1 ROADMAP.md finalized 2026-08-20: Phase 5/6/7 goals, dependencies, and success criteria validated against final REQUIREMENTS.md REQ-IDs; 17/17 requirements mapped with 100% coverage confirmed (see REQUIREMENTS.md Traceability)
+- Phase 8 added: AI Bottle Web Lookup & Verification — seed phase created 2026-08-23 from a live discussion during Phase 6 usage (owner asked whether bottle recognition looks anything up online; it currently doesn't — pure label parsing). Not yet discussed/planned, not yet assigned to a milestone; owner may pull into v1.1 or leave for a later milestone. See Phase 8's Notes in ROADMAP.md for full context.
 
 ## Deferred Items
 
