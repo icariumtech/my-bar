@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { Ingredient, RecognizeBottleOutput } from '@my-bar/shared'
 import { LOW_CONFIDENCE_THRESHOLD } from '@my-bar/shared'
@@ -213,23 +213,36 @@ export function IngredientsTab() {
     setView('list')
   }
 
-  const prefilled = recognitionResult?.success
-    ? {
-        name: recognitionResult.data.name,
-        // Quick 260822-hf4: RecognizeBottleOutput.categoryId is
-        // string | null (D-10 revision — an unmatched guess no longer
-        // auto-creates), but Partial<IngredientInput>'s categoryId field is
-        // string | undefined (not nullable) — the key must be entirely
-        // omitted, never set to a literal null, so the form's categoryId
-        // field is left untouched rather than committed to null.
-        ...(recognitionResult.data.categoryId
-          ? { categoryId: recognitionResult.data.categoryId }
-          : {}),
-        abv: recognitionResult.data.abv,
-        volume: recognitionResult.data.volume,
-        tastingNotes: recognitionResult.data.tastingNotes,
-      }
-    : undefined
+  // CR-01 fix: memoized on `recognitionResult` so this object's identity
+  // stays stable across re-renders that don't change the underlying scan
+  // data. IngredientsTab stays mounted across tab switches and re-renders
+  // on every `inventory:changed` refetch (any device's stock/ingredient
+  // edit), so an unmemoized object literal here previously got a new
+  // (value-identical) reference on every such render — which re-fired
+  // AddEditIngredientView's `prefilled`-keyed effect and silently
+  // overwrote the owner's in-progress form edits back to the original
+  // AI-extracted values.
+  const prefilled = useMemo(
+    () =>
+      recognitionResult?.success
+        ? {
+            name: recognitionResult.data.name,
+            // Quick 260822-hf4: RecognizeBottleOutput.categoryId is
+            // string | null (D-10 revision — an unmatched guess no longer
+            // auto-creates), but Partial<IngredientInput>'s categoryId field is
+            // string | undefined (not nullable) — the key must be entirely
+            // omitted, never set to a literal null, so the form's categoryId
+            // field is left untouched rather than committed to null.
+            ...(recognitionResult.data.categoryId
+              ? { categoryId: recognitionResult.data.categoryId }
+              : {}),
+            abv: recognitionResult.data.abv,
+            volume: recognitionResult.data.volume,
+            tastingNotes: recognitionResult.data.tastingNotes,
+          }
+        : undefined,
+    [recognitionResult],
+  )
   // Phase 8 (D-01/D-06/D-10): the raw scan response, passed straight through
   // to AddEditIngredientView so it can derive reconciliation Alerts, the
   // source-honesty badge, and the product photo — never pre-shaped into a
