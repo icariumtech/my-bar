@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Category, Ingredient } from '@my-bar/shared'
@@ -12,6 +12,35 @@ import { IngredientsTab } from './IngredientsTab.js'
 vi.mock('heic2any', () => ({
   default: vi.fn(),
 }))
+
+// Quick task 260823-flt: convertAndRotatePhoto now unconditionally enters
+// the canvas resize/rotate pass (previously it short-circuited before ever
+// touching canvas/Image when no EXIF rotation was needed, which is every
+// fixture photo in this file). jsdom has no real canvas/Image decoder, so
+// without these stubs `new Image()` never fires onload for a data: URI and
+// convertAndRotatePhoto's promise hangs forever — matches
+// imageConversion.test.ts's same browser-API-boundary mocking approach.
+function stubCanvasAndImage() {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb: BlobCallback) =>
+    cb(new Blob(['fake-resized'], { type: 'image/jpeg' })),
+  )
+
+  class MockImage {
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    naturalWidth = 100
+    naturalHeight = 200
+    set src(_value: string) {
+      this.onload?.()
+    }
+  }
+  vi.stubGlobal('Image', MockImage)
+}
 
 // 260812-e8j regression guard: proves the state lift (query/categoryId
 // moved from IngredientList up to IngredientsTab so the title/Add-button
@@ -199,8 +228,13 @@ function renderTab() {
 }
 
 describe('IngredientsTab', () => {
+  beforeEach(() => {
+    stubCanvasAndImage()
+  })
+
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it('renders all ingredients before any search/filter is applied', async () => {

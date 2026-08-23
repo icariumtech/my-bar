@@ -100,27 +100,30 @@ describe('convertAndRotatePhoto', () => {
     mockedPiexifLoad.mockReset()
   })
 
-  it('resolves a JPEG file with orientation 1 without entering the canvas rotation path', async () => {
+  it('resizes and re-encodes a JPEG file with orientation 1 through the canvas path even though no rotation is needed', async () => {
     mockedPiexifLoad.mockReturnValue(orientationExif(1))
 
     const result = await convertAndRotatePhoto(jpegFile())
 
     expect(typeof result).toBe('string')
     expect(result.startsWith('data:')).toBe(false)
-    expect(getContextSpy).not.toHaveBeenCalled()
+    expect(getContextSpy).toHaveBeenCalled()
+    expect(ctx.rotate).toHaveBeenCalledWith(0)
   })
 
   it('rotates a JPEG file with orientation 6 via canvas transform', async () => {
-    mockedPiexifLoad.mockReturnValue(orientationExif(1))
-    const unrotated = await convertAndRotatePhoto(jpegFile())
-
+    // Both the no-rotation and rotation-needed cases now enter the same
+    // mocked canvas path (which always resolves to the same static
+    // toBlobSpy output), so a "rotated !== unrotated" comparison between two
+    // separate calls is no longer meaningful under the unified resize+rotate
+    // pipeline (quick task 260823-flt) — asserting the rotation mechanics
+    // directly (ctx.rotate/drawImage/toBlob) is the correct check here.
     mockedPiexifLoad.mockReturnValue(orientationExif(6))
     const rotated = await convertAndRotatePhoto(jpegFile())
 
     expect(ctx.rotate).toHaveBeenCalledWith(Math.PI / 2)
     expect(ctx.drawImage).toHaveBeenCalled()
     expect(toBlobSpy).toHaveBeenCalled()
-    expect(rotated).not.toBe(unrotated)
     expect(rotated.startsWith('data:')).toBe(false)
   })
 
@@ -143,13 +146,9 @@ describe('convertAndRotatePhoto', () => {
     })
 
     await expect(convertAndRotatePhoto(jpegFile())).resolves.toEqual(expect.any(String))
-    expect(getContextSpy).not.toHaveBeenCalled()
   })
 
-  it('degrades to the unrotated base64 (never rejects) when canvas rotation fails via Image.onerror', async () => {
-    mockedPiexifLoad.mockReturnValue(orientationExif(1))
-    const unrotated = await convertAndRotatePhoto(jpegFile())
-
+  it('degrades to the pre-canvas base64 (never rejects) when canvas rotation fails via Image.onerror', async () => {
     class FailingImage {
       onload: (() => void) | null = null
       onerror: (() => void) | null = null
@@ -166,7 +165,11 @@ describe('convertAndRotatePhoto', () => {
 
     const result = await convertAndRotatePhoto(jpegFile())
 
-    expect(result).toBe(unrotated)
+    // img.onerror fires before any canvas work happens in
+    // resizeAndRotateBase64Jpeg, so the fallback resolves with the raw,
+    // pre-canvas base64 — jpegFile() wraps the literal 'jpeg-bytes' and
+    // blobToBase64 applies no transformation before this point.
+    expect(result).toBe(btoa('jpeg-bytes'))
     expect(consoleErrorSpy).toHaveBeenCalled()
 
     consoleErrorSpy.mockRestore()
