@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: AI Vision & Deploy
-current_phase: 06
+current_phase: 08
+current_phase_name: AI Bottle Web Lookup & Verification
 status: executing
-stopped_at: Phase 8 context gathered
-last_updated: "2026-08-23T21:14:33.031Z"
-last_activity: 2026-08-21
-last_activity_desc: Phase 06 execution started
+stopped_at: Completed 08-01-PLAN.md
+last_updated: "2026-08-23T21:42:04.547Z"
+last_activity: 2026-08-23
+last_activity_desc: Phase 08 execution started
 progress:
   total_phases: 3
   completed_phases: 2
   total_plans: 11
-  completed_plans: 6
-current_phase_name: AI Bottle Photo Recognition
+  completed_plans: 7
 ---
 
 # Project State
@@ -23,16 +23,16 @@ current_phase_name: AI Bottle Photo Recognition
 See: .planning/PROJECT.md (updated 2026-08-21)
 
 **Core value:** The inventory must be the single source of truth: at any moment, the Patron and Bartender screens must correctly show which drinks are makeable right now, and which are missing ingredients.
-**Current focus:** Phase 06 — AI Bottle Photo Recognition
+**Current focus:** Phase 08 — AI Bottle Web Lookup & Verification
 
 ## Current Position
 
-Phase: 06 — COMPLETE
-Plan: 1 of 4
+Phase: 08 (AI Bottle Web Lookup & Verification) — EXECUTING
+Plan: 2 of 5
 Status: Ready to execute
-Last activity: 2026-08-21 — Phase 06 marked complete
+Last activity: 2026-08-23 — Phase 08 execution started
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██████░░░░] 64%
 
 ## Performance Metrics
 
@@ -84,6 +84,7 @@ Progress: [░░░░░░░░░░] 0%
 | Phase quick P260818-q7y | 12min | 2 tasks | 4 files |
 | Phase quick P260818-uz8 | 20min | 3 tasks | 4 files |
 | Phase quick P260819-l5f | 12min | 1 tasks | 1 files |
+| Phase 08 P01 | 65min | 3 tasks | 9 files |
 
 ## Accumulated Context
 
@@ -121,6 +122,8 @@ Recent decisions affecting current work:
 - [Phase ?]: [Quick 260819-l5f]: MakeableStatusBadge moved onto OrdersTab's top row (paired with name) to match RecipesTab's top row exactly; elapsed time + patronNames consolidated into one new secondary metadata row with ml-auto keeping elapsed time right-aligned
 - [Roadmap v1.1]: 17 v1.1 requirements (DOCK-01..06, BOTTLE-01..05, MCP-01..06) mapped 1:1 across Phases 5 (Docker), 6 (AI Bottle Photo Recognition), 7 (MCP Server) — 100% coverage, no orphans. Phase numbering continues from v1.0 (5-7, no reset). Phase 6 and 7 depend only on v1.0's Phase 1/2 REST APIs, not on each other or on Phase 5; Phase 6 ships first and establishes a reusable Claude Vision/structured-extraction + Zod pattern Phase 7's MCP-02 can reuse.
 - [Phase 5]: Docker Containerization shipped and verified live (10/10 UAT, threats_open: 0). Three real bugs found only on live deployment (Docker unavailable in the planning/execution sandbox) and fixed post-plan: (1) `pnpm prune --prod` + cross-stage `node_modules` copy dropped `fastify` at runtime — replaced with a fresh `pnpm install --prod --filter @my-bar/server...` in the runtime stage; (2) fresh `./data` left an empty, un-migrated SQLite file ("Couldn't load inventory") — `docker-entrypoint.sh` now auto-runs `drizzle-kit push --force` only when the DB has zero tables; (3) CI test-server sockets bound with no explicit host, risking an IPv6-only bind on the GitHub Actions runner while the test client hardcoded `127.0.0.1` — fixed with explicit `host: '127.0.0.1'`. Also corrected: production deploy target is an Ubuntu VM on Proxmox (via Dockge), not a Raspberry Pi as earlier docs assumed — no ARM/cross-compile handling needed.
+- [Phase ?]: [Phase 08-01]: ingredient shared schema's 5 new columns made .nullable().optional() (not .nullable()-only) so ingredients.ts's existing explicit-column selects (Plan 08-02's scope) don't break tsc's ZodTypeProvider response-type inference
+- [Phase ?]: [Phase 08-01]: Anthropic client cast to the narrow AnthropicVisionClient interface at declaration in bottles.ts — the real SDK's generic create() overloads can't be structurally reconciled with a test-injectable narrow interface by tsc, even though parsed_output is present at runtime
 
 ### Pending Todos
 
@@ -188,9 +191,9 @@ Items acknowledged and deferred at milestone close on 2026-08-19:
 
 ## Session Continuity
 
-Last session: 2026-08-23T19:26:22.612Z
-Stopped at: Phase 8 context gathered
-Resume file: .planning/phases/08-ai-bottle-web-lookup-verification/08-CONTEXT.md
+Last session: 2026-08-23T21:42:04.532Z
+Stopped at: Completed 08-01-PLAN.md
+Resume file: None
 
 ## Operator Next Steps
 
