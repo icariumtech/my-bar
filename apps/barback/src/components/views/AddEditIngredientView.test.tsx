@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { Ingredient } from '@my-bar/shared'
+import type { Ingredient, RecognizeBottleOutput } from '@my-bar/shared'
 import { AddEditIngredientView } from './AddEditIngredientView.js'
 
 const FIXTURE_CATEGORY = { id: '11111111-1111-1111-1111-111111111111', name: 'Rum' }
@@ -13,6 +13,17 @@ const FIXTURE_INGREDIENT_RESPONSE: Ingredient = {
   categoryName: FIXTURE_CATEGORY.name,
   note: null,
   inStock: true,
+}
+
+// Base fields every RecognizeBottleOutput fixture below needs — kept
+// minimal and overridden per test via spread.
+const BASE_WEB_LOOKUP_RESULT: RecognizeBottleOutput = {
+  name: 'Bacardi Superior',
+  categoryId: FIXTURE_CATEGORY.id,
+  suggestedCategoryName: 'Rum',
+  confidence: 0.9,
+  webSearchPerformed: false,
+  webResultsFound: false,
 }
 
 function stubFetch() {
@@ -55,10 +66,18 @@ function stubFetch() {
 function renderView(props: {
   ingredient?: Ingredient
   onBack: () => void
-  prefilled?: Partial<{ name: string; categoryId: string; note?: string }>
+  prefilled?: Partial<{
+    name: string
+    categoryId: string
+    abv: string
+    volume: string
+    tastingNotes: string
+    notes: string
+  }>
   confidenceWarning?: boolean
   recognitionError?: string
   suggestedCategoryName?: string
+  webLookupResult?: RecognizeBottleOutput
 }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -134,15 +153,30 @@ describe('AddEditIngredientView', () => {
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1))
   })
 
-  it('prefills Name/Note fields from `prefilled` when no `ingredient` prop is present (BOTTLE-03)', () => {
+  it('prefills Name/ABV/Volume/Tasting Notes fields from `prefilled` when no `ingredient` prop is present (BOTTLE-03, D-08/D-09)', () => {
     stubFetch()
     renderView({
       onBack: vi.fn(),
-      prefilled: { name: 'Bacardi Superior', categoryId: FIXTURE_CATEGORY.id, note: '750ml' },
+      prefilled: {
+        name: 'Bacardi Superior',
+        categoryId: FIXTURE_CATEGORY.id,
+        abv: '40%',
+        volume: '750ml',
+        tastingNotes: 'Light, oaky',
+      },
     })
 
     expect(screen.getByLabelText('Name')).toHaveValue('Bacardi Superior')
-    expect(screen.getByLabelText('Note')).toHaveValue('750ml')
+    expect(screen.getByLabelText('ABV')).toHaveValue('40%')
+    expect(screen.getByLabelText('Volume/Size')).toHaveValue('750ml')
+    expect(screen.getByLabelText('Tasting Notes')).toHaveValue('Light, oaky')
+  })
+
+  it('confirms the old single Note field is genuinely gone, not just relabeled', () => {
+    stubFetch()
+    renderView({ onBack: vi.fn() })
+
+    expect(screen.queryByLabelText('Note')).not.toBeInTheDocument()
   })
 
   it('renders the low-confidence warning banner when confidenceWarning is true (D-08)', () => {
@@ -162,7 +196,7 @@ describe('AddEditIngredientView', () => {
       screen.getByText("Couldn't recognize this bottle. Please enter details manually."),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toHaveValue('')
-    expect(screen.getByLabelText('Note')).toHaveValue('')
+    expect(screen.getByLabelText('ABV')).toHaveValue('')
   })
 
   it('dismissing the confidenceWarning Alert does not clear an in-progress edit to Name', () => {
@@ -182,7 +216,7 @@ describe('AddEditIngredientView', () => {
     const fetchMock = stubFetch()
     renderView({
       onBack: vi.fn(),
-      prefilled: { name: 'Del Maguey Vida', note: '750ml' },
+      prefilled: { name: 'Del Maguey Vida', volume: '750ml' },
       suggestedCategoryName: 'Mezcal',
     })
 
@@ -209,7 +243,7 @@ describe('AddEditIngredientView', () => {
     const fetchMock = stubFetch()
     renderView({
       onBack: vi.fn(),
-      prefilled: { name: 'Del Maguey Vida', note: '750ml' },
+      prefilled: { name: 'Del Maguey Vida', volume: '750ml' },
       suggestedCategoryName: 'Mezcal',
     })
 
@@ -255,7 +289,7 @@ describe('AddEditIngredientView', () => {
     const fetchMock = stubFetch()
     renderView({
       onBack: vi.fn(),
-      prefilled: { name: 'Del Maguey Vida', note: '750ml' },
+      prefilled: { name: 'Del Maguey Vida', volume: '750ml' },
       suggestedCategoryName: 'Mezcal',
     })
 
@@ -284,7 +318,7 @@ describe('AddEditIngredientView', () => {
     const fetchMock = stubFetch()
     renderView({
       onBack: vi.fn(),
-      prefilled: { name: 'Del Maguey Vida', note: '750ml' },
+      prefilled: { name: 'Del Maguey Vida', volume: '750ml' },
       suggestedCategoryName: 'Mezcal',
     })
 
@@ -310,5 +344,115 @@ describe('AddEditIngredientView', () => {
       }
       expect(ingredientBody.categoryId).toBe(FIXTURE_CATEGORY.id)
     })
+  })
+
+  // Phase 8, D-01/D-08/D-09/D-10 — reconciliation, source badge, product photo
+
+  it('renders a reconciliation Alert for ABV when webVerified.abv differs from prefilled.abv, and clicking the web value updates the ABV field (D-01)', () => {
+    stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Woodford', categoryId: FIXTURE_CATEGORY.id, abv: '43%' },
+      webLookupResult: {
+        ...BASE_WEB_LOOKUP_RESULT,
+        webSearchPerformed: true,
+        webResultsFound: true,
+        webVerified: { abv: '45.2%' },
+      },
+    })
+
+    expect(screen.getByText('Different ABV values found')).toBeInTheDocument()
+    expect(screen.getByText('Label: 43%')).toBeInTheDocument()
+    expect(screen.getByText('Web: 45.2%')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('Web: 45.2%'))
+
+    expect(screen.getByLabelText('ABV')).toHaveValue('45.2%')
+  })
+
+  it('renders no reconciliation Alert for a field when webVerified matches the label value', () => {
+    stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Woodford', categoryId: FIXTURE_CATEGORY.id, abv: '43%' },
+      webLookupResult: {
+        ...BASE_WEB_LOOKUP_RESULT,
+        webSearchPerformed: true,
+        webResultsFound: true,
+        webVerified: { abv: '43%' },
+      },
+    })
+
+    expect(screen.queryByText('Different ABV values found')).not.toBeInTheDocument()
+  })
+
+  it('renders "Verified online" when the scan\'s web search ran, found results, and did not error (D-10)', () => {
+    stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Woodford', categoryId: FIXTURE_CATEGORY.id },
+      webLookupResult: {
+        ...BASE_WEB_LOOKUP_RESULT,
+        webSearchPerformed: true,
+        webSearchError: undefined,
+        webResultsFound: true,
+      },
+    })
+
+    expect(screen.getByText('Verified online')).toBeInTheDocument()
+  })
+
+  it('renders "Label only" when the scan\'s web search errored (D-10)', () => {
+    stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Woodford', categoryId: FIXTURE_CATEGORY.id },
+      webLookupResult: {
+        ...BASE_WEB_LOOKUP_RESULT,
+        webSearchPerformed: true,
+        webSearchError: 'too_many_requests',
+        webResultsFound: true,
+      },
+    })
+
+    expect(screen.getByText('Label only')).toBeInTheDocument()
+    expect(screen.queryByText('Verified online')).not.toBeInTheDocument()
+  })
+
+  it('renders no badge when webLookupResult is undefined', () => {
+    stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Woodford', categoryId: FIXTURE_CATEGORY.id },
+    })
+
+    expect(screen.queryByText('Verified online')).not.toBeInTheDocument()
+    expect(screen.queryByText('Label only')).not.toBeInTheDocument()
+  })
+
+  it('renders a fetched product photo when webLookupResult.productPhoto is present (D-06 display)', () => {
+    stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Woodford', categoryId: FIXTURE_CATEGORY.id },
+      webLookupResult: {
+        ...BASE_WEB_LOOKUP_RESULT,
+        productPhoto: 'ZmFrZS1waG90bw==',
+      },
+    })
+
+    const img = screen.getByAltText('Fetched product photo') as HTMLImageElement
+    expect(img).toBeInTheDocument()
+    expect(img.src).toContain('data:image/jpeg;base64,ZmFrZS1waG90bw==')
+  })
+
+  it('renders no product photo when webLookupResult.productPhoto is absent', () => {
+    stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Woodford', categoryId: FIXTURE_CATEGORY.id },
+    })
+
+    expect(screen.queryByAltText('Fetched product photo')).not.toBeInTheDocument()
   })
 })
