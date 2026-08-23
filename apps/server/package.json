@@ -9,7 +9,8 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "db:push": "drizzle-kit push",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:seed": "tsx src/db/seed.ts",
+    "eval:bottles": "tsx scripts/eval-bottle-lookup.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.120.0",
