@@ -101,6 +101,25 @@ describe('BackfillReviewView', () => {
     expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument()
   })
 
+  // WR-03: a result with a fetched photo but no differing (or any)
+  // webVerified text fields previously fell into "Label only — no new info
+  // found" and silently discarded the photo.
+  it('surfaces a photo-only result (no differing text fields) with Apply enabled', () => {
+    renderView([
+      {
+        ingredientId: FIXTURE_INGREDIENT.id,
+        name: FIXTURE_INGREDIENT.name,
+        webSearchPerformed: true,
+        webResultsFound: true,
+        productPhoto: 'ZmFrZS1qcGVn',
+      },
+    ])
+
+    expect(screen.queryByText('Label only — no new info found')).not.toBeInTheDocument()
+    expect(screen.getByAltText('Fetched product photo')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled()
+  })
+
   it('a result with webSearchPerformed: false renders "Label only — no new info found" with no Apply button and triggers no fetch calls', () => {
     const fetchMock = stubFetch()
     renderView([

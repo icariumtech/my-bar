@@ -28,8 +28,22 @@ function fieldDiffers(labelValue: string | undefined, webValue: string | undefin
 // Shared by both the row-level "show reconciliation controls vs. Label
 // only" branch and the header's summary count, so the two never disagree
 // about which rows count as "have new info".
+//
+// WR-03: a fetched `productPhoto` counts as new info on its own — checked
+// before (not folded into) the `webVerified === undefined` guard below,
+// since a result can come back with a usable photo and no confirmed text
+// fields at all (`webVerified` itself undefined). Folding the photo check
+// into the final boolean expression alone wouldn't fix this: the early
+// `webVerified === undefined` return would still bail out first and never
+// reach it.
 function hasNewInfo(result: BackfillBottleResult, ingredient: Ingredient): boolean {
-  if (!result.webSearchPerformed || result.webSearchError || result.webVerified === undefined) {
+  if (!result.webSearchPerformed || result.webSearchError) {
+    return false
+  }
+  if (result.productPhoto !== undefined) {
+    return true
+  }
+  if (result.webVerified === undefined) {
     return false
   }
   const { name, abv, volume, tastingNotes } = result.webVerified
