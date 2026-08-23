@@ -64,6 +64,13 @@ function seed() {
         categoryId: category.id,
         note: null,
         inStock: true,
+        // Phase 8 (D-08/D-09): realistic sample values for the 3 new
+        // fields that make sense to seed. notes/productPhoto stay null —
+        // there's nothing sensible to pre-fill for a personal annotation
+        // or a fetched product photo.
+        abv: '40%',
+        volume: '750ml',
+        tastingNotes: 'Juniper-forward, citrus finish',
       })
       .run()
     console.log(`Seeded ingredient: ${ingredientName}`)
