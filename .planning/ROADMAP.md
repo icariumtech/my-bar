@@ -126,7 +126,7 @@ Phases execute in numeric order: 1 → 2 → 2.1 → 3 → 4 → 5 → 6 → 7
 **Requirements**: TBD
 **Depends on:** Phase 6 (AI Bottle Photo Recognition — this extends that recognition pipeline)
 **Milestone:** Not yet assigned — created 2026-08-23 from a live discussion during Phase 6 usage; not currently part of v1.1's Phase 5-7 scope. Owner may pull this into v1.1, or it may land in a later milestone — decide at discuss/plan time.
-**Plans:** 5/5 plans executed
+**Plans:** 5/5 plans complete
 
 - [x] 08-01-PLAN.md
 - [x] 08-02-PLAN.md
