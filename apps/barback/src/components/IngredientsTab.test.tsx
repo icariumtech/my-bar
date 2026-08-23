@@ -85,6 +85,18 @@ const FIXTURE_MATCHING_IN_STOCK: Ingredient = {
   inStock: true,
 }
 
+// Quick 260822-qzy: a fuzzy-only match against FIXTURE_RECOGNIZE_RESPONSE's
+// name ('Bacardi Superior') — one extra descriptor word, so it's NOT an
+// exact match but IS a fuzzy match.
+const FIXTURE_MATCHING_FUZZY_ONLY: Ingredient = {
+  id: 'aaaaaaaa-5555-5555-5555-555555555555',
+  name: 'Bacardi Superior Rum',
+  categoryId: FIXTURE_CATEGORIES[0]!.id,
+  categoryName: 'Rum',
+  note: null,
+  inStock: false,
+}
+
 function stubFetch({
   recognizeResponse,
   ingredients = FIXTURE_INGREDIENTS,
@@ -373,9 +385,20 @@ describe('IngredientsTab', () => {
     // restoring it in `finally`) is the only way to keep this intentional
     // rejection from failing the overall run.
     window.addEventListener('unhandledrejection', (e) => e.preventDefault(), { once: true })
-    const originalRejectionListeners = process.listeners('unhandledRejection')
-    process.removeAllListeners('unhandledRejection')
-    process.once('unhandledRejection', () => {})
+    // apps/barback has no @types/node (browser app, no new devDependency
+    // added for this quick task) — `process` is only reached via
+    // `globalThis` with a minimal local type for the handful of
+    // EventEmitter methods actually used here.
+    type NodeProcessLike = {
+      listeners: (event: string) => Array<(...args: unknown[]) => void>
+      removeAllListeners: (event: string) => void
+      once: (event: string, listener: (...args: unknown[]) => void) => void
+      on: (event: string, listener: (...args: unknown[]) => void) => void
+    }
+    const nodeProcess = (globalThis as unknown as { process: NodeProcessLike }).process
+    const originalRejectionListeners = nodeProcess.listeners('unhandledRejection')
+    nodeProcess.removeAllListeners('unhandledRejection')
+    nodeProcess.once('unhandledRejection', () => {})
 
     try {
       await screen.findByText('Havana Club')
@@ -407,8 +430,10 @@ describe('IngredientsTab', () => {
       )
       expect(failureLogCalls).toHaveLength(0)
     } finally {
-      process.removeAllListeners('unhandledRejection')
-      originalRejectionListeners.forEach((listener) => process.on('unhandledRejection', listener))
+      nodeProcess.removeAllListeners('unhandledRejection')
+      originalRejectionListeners.forEach((listener) =>
+        nodeProcess.on('unhandledRejection', listener),
+      )
       consoleErrorSpy.mockRestore()
     }
   })
@@ -554,5 +579,50 @@ describe('IngredientsTab', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add as new anyway' }))
 
     expect(await screen.findByLabelText('Name')).toHaveValue('Bacardi Superior')
+  })
+
+  // Quick 260822-qzy
+  it('a fuzzy-only match (no exact match) lands on the duplicate-confirmation screen with uncertain copy', async () => {
+    stubFetch({
+      recognizeResponse: 'success',
+      ingredients: [...FIXTURE_INGREDIENTS, FIXTURE_MATCHING_FUZZY_ONLY],
+    })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(
+      await screen.findByText('This might be Bacardi Superior Rum, already in your inventory'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('This bottle is already in your inventory'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('when both an exact match and a fuzzy-only candidate technically apply, the exact match always wins', async () => {
+    stubFetch({
+      recognizeResponse: 'success',
+      ingredients: [
+        ...FIXTURE_INGREDIENTS,
+        FIXTURE_MATCHING_FUZZY_ONLY,
+        FIXTURE_MATCHING_NOT_IN_STOCK,
+      ],
+    })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+
+    selectPhoto()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+    expect(
+      await screen.findByText('This bottle is already in your inventory'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('This might be Bacardi Superior Rum, already in your inventory'),
+    ).not.toBeInTheDocument()
   })
 })

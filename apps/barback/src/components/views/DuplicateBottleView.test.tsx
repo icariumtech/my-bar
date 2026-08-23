@@ -28,6 +28,7 @@ function renderView(overrides: Partial<Parameters<typeof DuplicateBottleView>[0]
     onAddAnyway: vi.fn(),
     onBack: vi.fn(),
     marking: false,
+    isFuzzyMatch: false,
     ...overrides,
   }
   render(<DuplicateBottleView {...props} />)
@@ -86,5 +87,25 @@ describe('DuplicateBottleView', () => {
     fireEvent.click(screen.getByRole('button', { name: /Back/ }))
 
     expect(props.onBack).toHaveBeenCalledTimes(1)
+  })
+
+  // Quick 260822-qzy
+  it('with isFuzzyMatch={true}, shows uncertain copy naming the matched ingredient instead of the confident copy', () => {
+    renderView({ isFuzzyMatch: true })
+
+    expect(
+      screen.getByText('This might be Bacardi Superior, already in your inventory'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText('This bottle is already in your inventory'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('with isFuzzyMatch={true}, clicking "Mark in stock" still calls onMarkInStock exactly once', () => {
+    const props = renderView({ isFuzzyMatch: true, ingredient: FIXTURE_NOT_IN_STOCK })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mark in stock' }))
+
+    expect(props.onMarkInStock).toHaveBeenCalledTimes(1)
   })
 })
