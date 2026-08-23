@@ -34,7 +34,12 @@ export function createTestDb() {
       name TEXT NOT NULL,
       category_id TEXT NOT NULL REFERENCES categories(id) ON DELETE RESTRICT,
       note TEXT,
-      in_stock INTEGER NOT NULL DEFAULT 1
+      in_stock INTEGER NOT NULL DEFAULT 1,
+      abv TEXT,
+      volume TEXT,
+      tasting_notes TEXT,
+      notes TEXT,
+      product_photo TEXT
     );
 
     CREATE TABLE glassware (

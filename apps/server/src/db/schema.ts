@@ -11,6 +11,13 @@ export const categories = sqliteTable('categories', {
 // deletable — onDelete 'restrict' makes the database, not application code,
 // enforce that invariant. D-02: categoryId is notNull — every ingredient
 // always has exactly one category. D-09: inStock defaults to true.
+//
+// Phase 8 (D-06/D-08): five additive, nullable columns extending Phase 6's
+// single `note` field with a proper split (abv/volume/tastingNotes/notes)
+// plus a persisted, processed product photo. This is additive-only — no
+// DROP/ALTER/rename of the legacy `note` column, which stays exactly as-is
+// so existing owner-entered values and Plan 08-03's/08-04's consumers
+// continue to read it unchanged.
 export const ingredients = sqliteTable('ingredients', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
@@ -19,6 +26,11 @@ export const ingredients = sqliteTable('ingredients', {
     .references(() => categories.id, { onDelete: 'restrict' }),
   note: text('note'),
   inStock: integer('in_stock', { mode: 'boolean' }).notNull().default(true),
+  abv: text('abv'),
+  volume: text('volume'),
+  tastingNotes: text('tasting_notes'),
+  notes: text('notes'),
+  productPhoto: text('product_photo'),
 })
 
 // D-17: glassware is a curated, owner-managed list mirroring `categories`

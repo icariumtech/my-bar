@@ -8,10 +8,22 @@ import { z } from 'zod'
 //
 // The .max() bounds below are load-bearing security controls (mitigation
 // for threat T-01-02, DoS via unbounded input), not cosmetic limits.
+// Phase 8 (D-06/D-08): five additive optional fields splitting/extending
+// Phase 6's single `note` field. `note` itself is untouched — it stays
+// present throughout this phase (see 08-01-PLAN.md objective) so existing
+// consumers keep working unchanged. `.max()` bounds mirror `note`'s own
+// T-01-02 defense-in-depth rationale; `productPhoto`'s bound is roughly 1.4x
+// imageProcessing.ts's 500KB post-processing cap, accounting for base64
+// overhead.
 export const ingredientInput = z.object({
   name: z.string().trim().min(1).max(200),
   categoryId: z.string().uuid(),
   note: z.string().max(200).optional(),
+  abv: z.string().max(50).optional(),
+  volume: z.string().max(50).optional(),
+  tastingNotes: z.string().max(200).optional(),
+  notes: z.string().max(200).optional(),
+  productPhoto: z.string().max(1_000_000).optional(),
 })
 export type IngredientInput = z.infer<typeof ingredientInput>
 
@@ -25,6 +37,20 @@ export const ingredient = z.object({
   categoryName: z.string(),
   note: z.string().nullable(),
   inStock: z.boolean(),
+  // Deviation from this plan's literal "mirror note's .nullable()" wording
+  // (Rule 1/3 fix): apps/server/src/routes/ingredients.ts's existing
+  // explicit-column select()s don't project these 5 new columns yet — that
+  // wiring is Plan 08-02's job, out of this plan's file scope. Making these
+  // fields BOTH optional AND nullable (rather than nullable-only like
+  // `note`) means a response that omits them entirely still validates,
+  // keeping `pnpm --filter @my-bar/server run build` green without editing
+  // ingredients.ts — consistent with this whole plan's additive-only, no
+  // consumer breaks philosophy.
+  abv: z.string().nullable().optional(),
+  volume: z.string().nullable().optional(),
+  tastingNotes: z.string().nullable().optional(),
+  notes: z.string().nullable().optional(),
+  productPhoto: z.string().nullable().optional(),
 })
 export type Ingredient = z.infer<typeof ingredient>
 
