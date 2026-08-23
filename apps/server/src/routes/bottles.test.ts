@@ -65,15 +65,19 @@ describe('POST /api/bottles/recognize', () => {
     const rumId = seedCategory('Rum')
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: {
-        name: 'Bacardi Superior',
-        category: 'rum',
-        volume: '750ml',
-        abv: '40%',
-        tastingNotes: 'Light, smooth',
-        confidence: 0.92,
-      },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Bacardi Superior',
+            category: 'rum',
+            volume: '750ml',
+            abv: '40%',
+            tastingNotes: 'Light, smooth',
+            confidence: 0.92,
+          }),
+        },
+      ],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -134,12 +138,16 @@ describe('POST /api/bottles/recognize', () => {
   it('does not create a category when no existing category matches — returns categoryId: null and the sanitized suggestedCategoryName instead', async () => {
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: {
-        name: 'Del Maguey Vida',
-        category: 'mezcal',
-        confidence: 0.81,
-      },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Del Maguey Vida',
+            category: 'mezcal',
+            confidence: 0.81,
+          }),
+        },
+      ],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -160,8 +168,12 @@ describe('POST /api/bottles/recognize', () => {
   it('returns suggestedCategoryName "Uncategorized" and categoryId: null when the Claude guess is whitespace-only, creating nothing', async () => {
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: { name: 'Mystery Bottle', category: '   ', confidence: 0.4 },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ name: 'Mystery Bottle', category: '   ', confidence: 0.4 }),
+        },
+      ],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -182,8 +194,12 @@ describe('POST /api/bottles/recognize', () => {
     const longGuess = 'x'.repeat(90)
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: { name: 'Mystery Bottle', category: longGuess, confidence: 0.4 },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ name: 'Mystery Bottle', category: longGuess, confidence: 0.4 }),
+        },
+      ],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -206,8 +222,12 @@ describe('POST /api/bottles/recognize', () => {
 
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: { name: 'Clément Blanc', category: 'rhum blanc', confidence: 0.7 },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ name: 'Clément Blanc', category: 'rhum blanc', confidence: 0.7 }),
+        },
+      ],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -252,8 +272,12 @@ describe('POST /api/bottles/recognize', () => {
     seedCategory('Bourbon')
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: { name: 'Bacardi Superior', category: 'Rum', confidence: 0.9 },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ name: 'Bacardi Superior', category: 'Rum', confidence: 0.9 }),
+        },
+      ],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -279,8 +303,12 @@ describe('POST /api/bottles/recognize', () => {
   it('calls messages.create() (not parse()) with the web_search_20250305 tool capped at max_uses: 2', async () => {
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: { name: 'Bacardi Superior', category: 'Rum', confidence: 0.9 },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ name: 'Bacardi Superior', category: 'Rum', confidence: 0.9 }),
+        },
+      ],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -310,13 +338,16 @@ describe('POST /api/bottles/recognize', () => {
           type: 'web_search_tool_result',
           content: [{ url: 'https://example.com', title: 'Woodford Reserve Double Oaked' }],
         },
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Woodford',
+            category: 'Bourbon',
+            confidence: 0.8,
+            webVerified: { name: 'Woodford Reserve Double Oaked' },
+          }),
+        },
       ],
-      parsed_output: {
-        name: 'Woodford',
-        category: 'Bourbon',
-        confidence: 0.8,
-        webVerified: { name: 'Woodford Reserve Double Oaked' },
-      },
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -343,8 +374,11 @@ describe('POST /api/bottles/recognize', () => {
       content: [
         { type: 'server_tool_use', name: 'web_search', input: { query: 'Mystery Bottle' } },
         { type: 'web_search_tool_result', content: [] },
+        {
+          type: 'text',
+          text: JSON.stringify({ name: 'Mystery Bottle', category: 'Rum', confidence: 0.5 }),
+        },
       ],
-      parsed_output: { name: 'Mystery Bottle', category: 'Rum', confidence: 0.5 },
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -371,8 +405,11 @@ describe('POST /api/bottles/recognize', () => {
       content: [
         { type: 'server_tool_use', name: 'web_search', input: { query: 'Mystery Bottle' } },
         { type: 'web_search_tool_result', content: { error_code: 'too_many_requests' } },
+        {
+          type: 'text',
+          text: JSON.stringify({ name: 'Mystery Bottle', category: 'Rum', confidence: 0.5 }),
+        },
       ],
-      parsed_output: { name: 'Mystery Bottle', category: 'Rum', confidence: 0.5 },
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -400,13 +437,18 @@ describe('POST /api/bottles/recognize', () => {
 
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [{ type: 'web_search_tool_result', content: [{ url: 'https://example.com', title: 'x' }] }],
-      parsed_output: {
-        name: 'Bacardi Superior',
-        category: 'Rum',
-        confidence: 0.9,
-        productPhotoUrl: 'https://example.com/bottle.jpg',
-      },
+      content: [
+        { type: 'web_search_tool_result', content: [{ url: 'https://example.com', title: 'x' }] },
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Bacardi Superior',
+            category: 'Rum',
+            confidence: 0.9,
+            productPhotoUrl: 'https://example.com/bottle.jpg',
+          }),
+        },
+      ],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -429,13 +471,17 @@ describe('POST /api/bottles/recognize', () => {
 
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: {
-        name: 'Bacardi Superior',
-        category: 'Rum',
-        confidence: 0.9,
-        productPhotoUrl: 'https://example.com/bottle.jpg',
-      },
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Bacardi Superior',
+            category: 'Rum',
+            confidence: 0.9,
+            productPhotoUrl: 'https://example.com/bottle.jpg',
+          }),
+        },
+      ],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -489,8 +535,7 @@ describe('POST /api/bottles/backfill', () => {
 
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: { webVerified: { abv: '40%' } },
+      content: [{ type: 'text', text: JSON.stringify({ webVerified: { abv: '40%' } }) }],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -511,8 +556,7 @@ describe('POST /api/bottles/backfill', () => {
 
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: {},
+      content: [{ type: 'text', text: JSON.stringify({}) }],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -534,8 +578,7 @@ describe('POST /api/bottles/backfill', () => {
 
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: {},
+      content: [{ type: 'text', text: JSON.stringify({}) }],
     })
     const app = buildTestApp({ messages: { create } })
 
@@ -562,7 +605,10 @@ describe('POST /api/bottles/backfill', () => {
 
     const create = vi
       .fn()
-      .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [], parsed_output: {} })
+      .mockResolvedValueOnce({
+        stop_reason: 'end_turn',
+        content: [{ type: 'text', text: JSON.stringify({}) }],
+      })
       .mockRejectedValueOnce(new Error('upstream failure'))
     const app = buildTestApp({ messages: { create } })
 
@@ -584,8 +630,7 @@ describe('POST /api/bottles/backfill', () => {
 
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
-      content: [],
-      parsed_output: { webVerified: { abv: '40%' } },
+      content: [{ type: 'text', text: JSON.stringify({ webVerified: { abv: '40%' } }) }],
     })
     const app = buildTestApp({ messages: { create } })
 
