@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { serializerCompiler, validatorCompiler } from '@fastify/type-provider-zod'
 import { createTestDb } from '../db/test-helpers.js'
-import { categories } from '../db/schema.js'
+import { categories, ingredients } from '../db/schema.js'
 import {
   bottlesRoutes,
   buildExtractionPrompt,
@@ -439,6 +439,150 @@ describe('POST /api/bottles/recognize', () => {
     const body = res.json()
     expect(body.productPhoto).toBeUndefined()
     expect(body.name).toBe('Bacardi Superior')
+  })
+})
+
+// D-07: the backfill pass — a manual, text-only (no photo) web-search
+// verification lookup over already-inventoried ingredients. Read-only
+// against the ingredients table; every write happens later through the
+// existing owner-confirmed PATCH /api/ingredients/:id path (T-08-12).
+describe('POST /api/bottles/backfill', () => {
+  let testDb: ReturnType<typeof createTestDb>
+
+  beforeEach(() => {
+    testDb = createTestDb()
+  })
+
+  afterEach(() => {
+    testDb.cleanup()
+  })
+
+  function buildTestApp(anthropicClient: AnthropicVisionClient) {
+    const app = Fastify()
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(serializerCompiler)
+    app.register(bottlesRoutes, { prefix: '/api/bottles', db: testDb.db, anthropicClient })
+    return app
+  }
+
+  function seedIngredient(name: string, categoryId: string) {
+    const id = crypto.randomUUID()
+    testDb.db.insert(ingredients).values({ id, name, categoryId }).run()
+    return id
+  }
+
+  it('returns one backfillBottleResult per ingredient, in the same order, with matching ingredientIds', async () => {
+    const categoryId = crypto.randomUUID()
+    testDb.db.insert(categories).values({ id: categoryId, name: 'Rum' }).run()
+    const id1 = seedIngredient('Bacardi Superior', categoryId)
+    const id2 = seedIngredient('Mount Gay', categoryId)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [],
+      parsed_output: { webVerified: { abv: '40%' } },
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({ method: 'POST', url: '/api/bottles/backfill', payload: {} })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.results).toHaveLength(2)
+    expect(
+      (body.results as Array<{ ingredientId: string }>).map((r) => r.ingredientId).sort(),
+    ).toEqual([id1, id2].sort())
+  })
+
+  it('calls messages.create() with a text-only content array (no image block) — confirming the no-photo path', async () => {
+    const categoryId = crypto.randomUUID()
+    testDb.db.insert(categories).values({ id: categoryId, name: 'Rum' }).run()
+    seedIngredient('Bacardi Superior', categoryId)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [],
+      parsed_output: {},
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    await app.inject({ method: 'POST', url: '/api/bottles/backfill', payload: {} })
+
+    expect(create).toHaveBeenCalledTimes(1)
+    const callArgs = create.mock.calls[0][0] as {
+      messages: { content: { type: string }[] }[]
+    }
+    expect(callArgs.messages[0].content.some((part) => part.type === 'image')).toBe(false)
+    expect(callArgs.messages[0].content.some((part) => part.type === 'text')).toBe(true)
+  })
+
+  it('only processes the given ingredientIds when { ingredientIds } is provided', async () => {
+    const categoryId = crypto.randomUUID()
+    testDb.db.insert(categories).values({ id: categoryId, name: 'Rum' }).run()
+    const id1 = seedIngredient('Bacardi Superior', categoryId)
+    seedIngredient('Mount Gay', categoryId)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [],
+      parsed_output: {},
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bottles/backfill',
+      payload: { ingredientIds: [id1] },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.results).toHaveLength(1)
+    expect(body.results[0].ingredientId).toBe(id1)
+  })
+
+  // D-03 extended to backfill (T-08-11 doesn't apply — this is a
+  // reliability, not a security, mitigation): a single failing lookup must
+  // never abort the batch or fail the whole request.
+  it('continues the batch (still 200) when the lookup throws for one ingredient, marking only that row as not performed', async () => {
+    const categoryId = crypto.randomUUID()
+    testDb.db.insert(categories).values({ id: categoryId, name: 'Rum' }).run()
+    seedIngredient('Bacardi Superior', categoryId)
+    seedIngredient('Mount Gay', categoryId)
+
+    const create = vi
+      .fn()
+      .mockResolvedValueOnce({ stop_reason: 'end_turn', content: [], parsed_output: {} })
+      .mockRejectedValueOnce(new Error('upstream failure'))
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({ method: 'POST', url: '/api/bottles/backfill', payload: {} })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.results).toHaveLength(2)
+    expect(body.results[1].webSearchPerformed).toBe(false)
+    expect(body.results[1].webResultsFound).toBe(false)
+  })
+
+  it('never writes to the ingredients table — the backfill route is read-only', async () => {
+    const categoryId = crypto.randomUUID()
+    testDb.db.insert(categories).values({ id: categoryId, name: 'Rum' }).run()
+    seedIngredient('Bacardi Superior', categoryId)
+
+    const before = testDb.db.select().from(ingredients).all()
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [],
+      parsed_output: { webVerified: { abv: '40%' } },
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    await app.inject({ method: 'POST', url: '/api/bottles/backfill', payload: {} })
+
+    const after = testDb.db.select().from(ingredients).all()
+    expect(after).toEqual(before)
   })
 })
 

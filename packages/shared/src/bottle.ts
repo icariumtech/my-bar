@@ -82,3 +82,43 @@ export type RecognizeBottleOutput = z.infer<typeof recognizeBottleOutput>
 // silently trusting Claude's guess. Single source of truth shared by
 // server (this file) and the Plan 06-03/06-04 frontend banner.
 export const LOW_CONFIDENCE_THRESHOLD = 0.6
+
+// D-07: the backfill pass's structured-output contract — a text-only (no
+// photo) re-run of the same web-verification idea as
+// bottleRecognitionExtraction, but scoped to just what a web search can
+// confirm about an already-known bottle identity. Reuses webVerifiedFields
+// rather than redefining it — the shape of "what Claude can confirm" is
+// identical whether triggered by a fresh scan or a backfill pass.
+export const webOnlyVerificationExtraction = z.object({
+  webVerified: webVerifiedFields.optional(),
+  productPhotoUrl: z.string().optional(),
+})
+export type WebOnlyVerificationExtraction = z.infer<typeof webOnlyVerificationExtraction>
+
+// POST /api/bottles/backfill's request body. Omitting ingredientIds (or
+// sending {}) means "process every ingredient" — the SettingsTab trigger's
+// default behavior.
+export const backfillBottlesInput = z.object({
+  ingredientIds: z.array(z.string().uuid()).optional(),
+})
+export type BackfillBottlesInput = z.infer<typeof backfillBottlesInput>
+
+// One row per ingredient the backfill pass processed, in request order.
+// T-08-12/D-01 at bulk scale: webVerified is diff data for
+// BackfillReviewView to reconcile against the ingredient's current stored
+// value — this schema carries no write intent of its own.
+export const backfillBottleResult = z.object({
+  ingredientId: z.string().uuid(),
+  name: z.string(),
+  webVerified: webVerifiedFields.optional(),
+  webSearchPerformed: z.boolean(),
+  webSearchError: z.string().optional(),
+  webResultsFound: z.boolean(),
+  productPhoto: z.string().optional(),
+})
+export type BackfillBottleResult = z.infer<typeof backfillBottleResult>
+
+export const backfillBottlesOutput = z.object({
+  results: z.array(backfillBottleResult),
+})
+export type BackfillBottlesOutput = z.infer<typeof backfillBottlesOutput>
