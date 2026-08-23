@@ -15,6 +15,7 @@ The inventory must be the single source of truth: at any moment, the Patron and 
 **Target features:**
 - Docker Containerization — single-container deploy (multi-stage Dockerfile + compose.yml, same-repo, modeled on the janus-console pattern)
 - AI Bottle Photo Recognition — photograph a bottle, Claude Vision identifies it and prefills the add-ingredient form, fully replacing UPC scanning
+- AI Bottle Web Lookup & Verification — Claude's native web-search tool cross-checks/enriches the label read in the same Vision call, fetches an official product photo, and never silently overrides a label read (side-by-side reconciliation UI) — Validated in Phase 8 (pulled into v1.1 per D-11)
 - MCP Server — standalone TypeScript MCP server delegating to the existing REST API, so recipes can be created from a link/pasted text/video and inventory can be managed via chat
 
 ## Requirements
