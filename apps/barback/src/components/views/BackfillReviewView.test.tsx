@@ -1,0 +1,94 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { BackfillBottleResult, Ingredient } from '@my-bar/shared'
+import { BackfillReviewView } from './BackfillReviewView.js'
+
+const FIXTURE_INGREDIENT: Ingredient = {
+  id: '11111111-1111-1111-1111-111111111111',
+  name: 'Woodford Reserve',
+  categoryId: '22222222-2222-2222-2222-222222222222',
+  categoryName: 'Bourbon',
+  note: null,
+  inStock: true,
+  abv: '43%',
+}
+
+function stubFetch() {
+  const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    if (url.startsWith('/api/ingredients/') && method === 'PATCH') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ ...FIXTURE_INGREDIENT, ...JSON.parse(init!.body as string) }),
+      } as Response)
+    }
+    return Promise.reject(new Error(`Unhandled fetch in test: ${method} ${url}`))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function renderView(results: BackfillBottleResult[], ingredients: Ingredient[] = [FIXTURE_INGREDIENT]) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <BackfillReviewView results={results} ingredients={ingredients} onBack={vi.fn()} />
+    </QueryClientProvider>,
+  )
+}
+
+// D-07/T-08-12: the backfill batch's review screen — reuses Plan 08-03's
+// ReconciliationField per differing field, and only sends an explicitly
+// "web"-picked field through PATCH /api/ingredients/:id (never a silent
+// bulk override, D-01 at bulk scale).
+describe('BackfillReviewView', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('renders a reconciliation Alert for a differing field and Apply sends only the explicitly-accepted field', async () => {
+    const fetchMock = stubFetch()
+    renderView([
+      {
+        ingredientId: FIXTURE_INGREDIENT.id,
+        name: FIXTURE_INGREDIENT.name,
+        webVerified: { abv: '45.2%' },
+        webSearchPerformed: true,
+        webResultsFound: true,
+      },
+    ])
+
+    expect(screen.getByText('Different ABV values found')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('Web: 45.2%'))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      const call = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          url === `/api/ingredients/${FIXTURE_INGREDIENT.id}` &&
+          (init as RequestInit | undefined)?.method === 'PATCH',
+      )
+      expect(call).toBeDefined()
+      expect(JSON.parse((call![1] as RequestInit).body as string)).toEqual({ abv: '45.2%' })
+    })
+  })
+
+  it('a result with webSearchPerformed: false renders "Label only — no new info found" with no Apply button and triggers no fetch calls', () => {
+    const fetchMock = stubFetch()
+    renderView([
+      {
+        ingredientId: FIXTURE_INGREDIENT.id,
+        name: FIXTURE_INGREDIENT.name,
+        webSearchPerformed: false,
+        webResultsFound: false,
+      },
+    ])
+
+    expect(screen.getByText('Label only — no new info found')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument()
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
