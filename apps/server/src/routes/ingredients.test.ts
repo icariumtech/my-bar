@@ -175,6 +175,73 @@ describe('POST /api/ingredients', () => {
 
     expect(res.statusCode).toBe(400)
   })
+
+  // D-08/D-09 (Phase 8): the 5 new additive fields round-trip through
+  // POST -> response body, independent of the untouched `note` field.
+  it('creates an ingredient with abv/volume/tastingNotes/notes present in the response', async () => {
+    const categoryId = seedCategory()
+    const app = buildTestApp()
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/ingredients',
+      payload: {
+        name: 'Bombay Sapphire Gin',
+        categoryId,
+        abv: '47%',
+        volume: '750ml',
+        tastingNotes: 'Juniper-forward, citrus finish',
+        notes: 'Gift from Dave',
+      },
+    })
+
+    expect(res.statusCode).toBe(201)
+    expect(res.json()).toMatchObject({
+      abv: '47%',
+      volume: '750ml',
+      tastingNotes: 'Juniper-forward, citrus finish',
+      notes: 'Gift from Dave',
+    })
+  })
+
+  it('creates an ingredient omitting the 5 new fields and returns them as null', async () => {
+    const categoryId = seedCategory()
+    const app = buildTestApp()
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/ingredients',
+      payload: { name: 'Bombay Sapphire Gin', categoryId },
+    })
+
+    expect(res.statusCode).toBe(201)
+    expect(res.json()).toMatchObject({
+      abv: null,
+      volume: null,
+      tastingNotes: null,
+      notes: null,
+      productPhoto: null,
+    })
+  })
+
+  it('round-trips a productPhoto base64 string unchanged through POST -> GET', async () => {
+    const categoryId = seedCategory()
+    const app = buildTestApp()
+    const productPhoto = 'data:image/jpeg;base64,/9j/4AAQSkZJRg=='
+
+    const postRes = await app.inject({
+      method: 'POST',
+      url: '/api/ingredients',
+      payload: { name: 'Bombay Sapphire Gin', categoryId, productPhoto },
+    })
+    expect(postRes.statusCode).toBe(201)
+    expect(postRes.json()).toMatchObject({ productPhoto })
+
+    const getRes = await app.inject({ method: 'GET', url: '/api/ingredients' })
+    expect(getRes.statusCode).toBe(200)
+    const [row] = getRes.json()
+    expect(row).toMatchObject({ productPhoto })
+  })
 })
 
 describe('PATCH /api/ingredients/:id', () => {
@@ -298,6 +365,32 @@ describe('PATCH /api/ingredients/:id', () => {
     })
 
     expect(res.statusCode).toBe(400)
+  })
+
+  // D-08/D-09 (Phase 8): mirrors the existing "patches only the note"
+  // test above, but for one of the 5 new additive fields — confirms the
+  // conditional-write pattern extends correctly and doesn't clobber
+  // sibling fields (including the untouched `note`).
+  it('patches only tastingNotes, leaving name/category/note/abv/volume/notes unchanged', async () => {
+    const { ingredientId, categoryId } = seedIngredient()
+    const app = buildTestApp()
+
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/ingredients/${ingredientId}`,
+      payload: { tastingNotes: 'oaky, vanilla' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toMatchObject({
+      name: 'Bombay Sapphire Gin',
+      categoryId,
+      note: '750ml',
+      tastingNotes: 'oaky, vanilla',
+      abv: null,
+      volume: null,
+      notes: null,
+    })
   })
 
   it('returns 404 when the id does not match any ingredient', async () => {
