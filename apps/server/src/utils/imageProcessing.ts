@@ -1,3 +1,5 @@
+import { promises as dns } from 'node:dns'
+import { isIP } from 'node:net'
 import sharp from 'sharp'
 
 // T-08-01 (SSRF)/T-08-02 (storage bloat): the server-side analog to
@@ -11,15 +13,111 @@ export const PRODUCT_PHOTO_MAX_CONTENT_LENGTH_BYTES = 10_000_000
 export const PRODUCT_PHOTO_MAX_OUTPUT_BYTES = 500_000
 export const PRODUCT_PHOTO_BLUR_SIGMA = 10
 export const PRODUCT_PHOTO_JPEG_QUALITY = 80
+const PRODUCT_PHOTO_MAX_REDIRECTS = 5
 
-const PRIVATE_HOSTNAME_PREFIXES = ['10.', '172.16.', '172.17.', '172.18.', '172.19.', '172.20.',
-  '172.21.', '172.22.', '172.23.', '172.24.', '172.25.', '172.26.', '172.27.', '172.28.',
-  '172.29.', '172.30.', '172.31.', '192.168.', '169.254.']
+// CR-02: full RFC1918 + loopback + CGNAT ranges, checked against the parsed
+// dotted-quad octets rather than string prefixes — the old prefix-list only
+// blocked the literal string '127.0.0.1', missing the rest of 127.0.0.0/8
+// (e.g. 127.0.0.2, 127.1), 0.0.0.0, and CGNAT 100.64.0.0/10.
+function isPrivateOrLoopbackIPv4(octets: number[]): boolean {
+  const [a, b] = octets
+  if (a === 127) return true // 127.0.0.0/8 (loopback)
+  if (a === 0) return true // 0.0.0.0/8 ("this network")
+  if (a === 10) return true // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true // 100.64.0.0/10 (CGNAT)
+  if (a === 172 && b >= 16 && b <= 31) return true // 172.16.0.0/12
+  if (a === 192 && b === 168) return true // 192.168.0.0/16
+  if (a === 169 && b === 254) return true // 169.254.0.0/16 (link-local)
+  return false
+}
+
+function parseIPv4(ip: string): number[] | null {
+  const parts = ip.split('.')
+  if (parts.length !== 4) return null
+  const octets = parts.map(Number)
+  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null
+  return octets
+}
+
+// CR-02: expands a (possibly `::`-compressed) IPv6 literal into its 8
+// hextets so the loopback/unique-local/link-local/mapped checks below can
+// operate on the numeric value rather than a string prefix — `::1`,
+// `0:0:0:0:0:0:0:1`, and any other equivalent spelling all normalize to the
+// same 8-hextet form.
+function expandIPv6(address: string): number[] | null {
+  const bare = address.split('%')[0] // strip a zone id, e.g. `fe80::1%eth0`
+  let addr = bare
+  if (addr.includes('::')) {
+    const doubleColonCount = (addr.match(/::/g) ?? []).length
+    if (doubleColonCount > 1) return null
+    const [head, tail] = addr.split('::')
+    const headParts = head ? head.split(':') : []
+    const tailParts = tail ? tail.split(':') : []
+    const missing = 8 - headParts.length - tailParts.length
+    if (missing < 0) return null
+    addr = [...headParts, ...Array(missing).fill('0'), ...tailParts].join(':')
+  }
+  const parts = addr.split(':')
+  if (parts.length !== 8) return null
+  const values = parts.map((part) => parseInt(part, 16))
+  return values.some((v) => Number.isNaN(v) || v < 0 || v > 0xffff) ? null : values
+}
+
+// CR-02: covers IPv6 loopback (`::1`), unique-local (`fc00::/7`), link-local
+// (`fe80::/10`), and IPv4-mapped/compatible forms (`::ffff:127.0.0.1`,
+// `::ffff:7f00:1`, `::127.0.0.1`) by decoding the embedded IPv4 address and
+// re-checking it against the IPv4 ranges above. Malformed input fails
+// closed (treated as private/unfetchable) rather than being let through.
+function isPrivateOrLoopbackIPv6(address: string): boolean {
+  const hextets = expandIPv6(address)
+  if (!hextets) return true
+
+  const [h0, h1, h2, h3, h4, h5, h6, h7] = hextets
+
+  if (hextets.every((v) => v === 0)) return true // `::` unspecified — not routable
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && h5 === 0 && h6 === 0 && h7 === 1) {
+    return true // `::1` loopback
+  }
+  if ((h0 & 0xfe00) === 0xfc00) return true // fc00::/7 unique-local
+  if ((h0 & 0xffc0) === 0xfe80) return true // fe80::/10 link-local
+
+  // IPv4-mapped (`::ffff:a.b.c.d`) or IPv4-compatible (`::a.b.c.d`).
+  if (h0 === 0 && h1 === 0 && h2 === 0 && h3 === 0 && h4 === 0 && (h5 === 0 || h5 === 0xffff)) {
+    const octets = [(h6 >> 8) & 0xff, h6 & 0xff, (h7 >> 8) & 0xff, h7 & 0xff]
+    return isPrivateOrLoopbackIPv4(octets)
+  }
+
+  return false
+}
+
+// CR-02: single entry point for "is this literal IP address private,
+// loopback, link-local, or otherwise non-routable" — used both for
+// IP-literal hostnames in the URL itself, and for every address a hostname
+// resolves to at fetch time (the DNS-rebinding check).
+function isPrivateOrLoopbackAddress(address: string): boolean {
+  const bare = address.split('%')[0]
+  const family = isIP(bare)
+  if (family === 4) {
+    const octets = parseIPv4(bare)
+    return octets ? isPrivateOrLoopbackIPv4(octets) : true
+  }
+  if (family === 6) {
+    return isPrivateOrLoopbackIPv6(bare)
+  }
+  return false // not an IP literal (a hostname) — caller must resolve + recheck
+}
+
+function stripBrackets(hostname: string): string {
+  return hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname
+}
 
 // T-08-01: rejects non-http(s) schemes and localhost/private/link-local
 // IP-literal hosts before any fetch is ever attempted — the SSRF mitigation
 // runs synchronously, ahead of the network call, not as an after-the-fact
-// response check.
+// response check. This is the first (string-only) layer of defense; a
+// hostname that isn't an IP literal is re-validated against its *resolved*
+// address in `assertResolvesToPublicAddress` below, since this check alone
+// cannot catch DNS rebinding.
 export function isFetchableProductPhotoUrl(url: string): boolean {
   let parsed: URL
   try {
@@ -32,15 +130,114 @@ export function isFetchableProductPhotoUrl(url: string): boolean {
     return false
   }
 
-  const hostname = parsed.hostname.toLowerCase()
-  if (hostname === 'localhost' || hostname === '127.0.0.1') {
+  const hostname = stripBrackets(parsed.hostname.toLowerCase())
+  if (hostname === 'localhost') {
     return false
   }
-  if (PRIVATE_HOSTNAME_PREFIXES.some((prefix) => hostname.startsWith(prefix))) {
+  if (isPrivateOrLoopbackAddress(hostname)) {
     return false
   }
 
   return true
+}
+
+// CR-02 (DNS rebinding): resolves the hostname and validates every returned
+// address, not just the string in the URL — closes the gap where a
+// hostname passes the string check above but resolves (at fetch time,
+// potentially after Claude's web-search snapshot) to an internal address.
+// A no-op for IP-literal hosts, which `isFetchableProductPhotoUrl` already
+// validated directly.
+async function assertResolvesToPublicAddress(hostname: string): Promise<void> {
+  const bare = stripBrackets(hostname.toLowerCase())
+  if (isIP(bare)) {
+    return
+  }
+
+  let addresses: { address: string }[]
+  try {
+    addresses = await dns.lookup(bare, { all: true })
+  } catch {
+    throw new Error('Product photo fetch rejected: DNS resolution failed')
+  }
+
+  if (addresses.length === 0 || addresses.some((a) => isPrivateOrLoopbackAddress(a.address))) {
+    throw new Error('Product photo fetch rejected: resolved to a non-routable address')
+  }
+}
+
+// CR-02 (redirect bypass): `fetch`'s default `redirect: 'follow'` would
+// let a URL that passes the initial checks 30x-redirect to an internal
+// address with no re-validation. This fetches with `redirect: 'manual'`
+// and re-runs the full SSRF check (scheme/hostname allowlist + DNS
+// resolution) against each `Location` target before following it, up to a
+// bounded number of hops.
+async function fetchWithRevalidatedRedirects(initialUrl: string): Promise<Response> {
+  let currentUrl = initialUrl
+
+  for (let hop = 0; hop <= PRODUCT_PHOTO_MAX_REDIRECTS; hop++) {
+    if (!isFetchableProductPhotoUrl(currentUrl)) {
+      throw new Error('Refusing to fetch product photo: URL failed isFetchableProductPhotoUrl check')
+    }
+    const parsed = new URL(currentUrl)
+    await assertResolvesToPublicAddress(parsed.hostname)
+
+    const response = await fetch(currentUrl, {
+      signal: AbortSignal.timeout(PRODUCT_PHOTO_FETCH_TIMEOUT_MS),
+      redirect: 'manual',
+    })
+
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get('Location')
+      if (!location) {
+        throw new Error('Product photo fetch rejected: redirect with no Location header')
+      }
+      currentUrl = new URL(location, currentUrl).toString()
+      continue
+    }
+
+    return response
+  }
+
+  throw new Error('Product photo fetch rejected: too many redirects')
+}
+
+// CR-02 (unbounded read): the previous implementation only capped the size
+// of a response that advertised a `Content-Length` header — a chunked
+// response with no `Content-Length` skipped the guard entirely and
+// `response.arrayBuffer()` would buffer an arbitrarily large body into
+// memory. This streams the body and aborts as soon as the running total
+// exceeds the cap, regardless of whether `Content-Length` was present.
+async function readBodyWithSizeCap(response: Response, maxBytes: number): Promise<Buffer> {
+  const body = response.body
+  if (!body) {
+    // No readable stream exposed (unusual for a real fetch Response, but
+    // possible for a minimal test double) — fall back to a single read,
+    // still enforcing the cap on the result.
+    const buffer = await response.arrayBuffer()
+    if (buffer.byteLength > maxBytes) {
+      throw new Error('Product photo fetch rejected: body exceeds max size')
+    }
+    return Buffer.from(buffer)
+  }
+
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (value) {
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel()
+        throw new Error('Product photo fetch rejected: body exceeds max size while streaming')
+      }
+      chunks.push(value)
+    }
+  }
+
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)))
 }
 
 // Never catches its own errors internally — the caller (bottles.ts's
@@ -51,9 +248,7 @@ export async function fetchAndProcessProductPhoto(photoUrl: string): Promise<Buf
     throw new Error('Refusing to fetch product photo: URL failed isFetchableProductPhotoUrl check')
   }
 
-  const response = await fetch(photoUrl, {
-    signal: AbortSignal.timeout(PRODUCT_PHOTO_FETCH_TIMEOUT_MS),
-  })
+  const response = await fetchWithRevalidatedRedirects(photoUrl)
 
   if (!response.ok) {
     throw new Error('Product photo fetch failed: non-OK response')
@@ -64,12 +259,12 @@ export async function fetchAndProcessProductPhoto(photoUrl: string): Promise<Buf
     throw new Error('Product photo fetch rejected: Content-Length exceeds max')
   }
 
-  const imageBuffer = await response.arrayBuffer()
+  const imageBuffer = await readBodyWithSizeCap(response, PRODUCT_PHOTO_MAX_CONTENT_LENGTH_BYTES)
 
   // D-05: blur + recompress before this ever leaves the server — the
   // owner's own scan snapshot is never stored (unchanged from Phase 6); a
   // fetched product photo is deliberately degraded, not a sharp original.
-  const processed = await sharp(Buffer.from(imageBuffer))
+  const processed = await sharp(imageBuffer)
     .blur(PRODUCT_PHOTO_BLUR_SIGMA)
     .jpeg({ quality: PRODUCT_PHOTO_JPEG_QUALITY, progressive: true })
     .toBuffer()

@@ -26,6 +26,16 @@ vi.mock('sharp', () => ({
   })),
 }))
 
+// CR-02: imageProcessing.ts now resolves the productPhotoUrl hostname via
+// `dns.lookup` before fetching (DNS-rebinding guard) — mocked here for the
+// same "hoisted, static-import-chain" reason as 'sharp' above, so these
+// tests stay deterministic and don't depend on real DNS/network access.
+vi.mock('node:dns', () => ({
+  promises: {
+    lookup: vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }]),
+  },
+}))
+
 describe('POST /api/bottles/recognize', () => {
   let testDb: ReturnType<typeof createTestDb>
 
