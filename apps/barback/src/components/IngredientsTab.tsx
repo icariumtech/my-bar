@@ -225,9 +225,16 @@ export function IngredientsTab() {
         ...(recognitionResult.data.categoryId
           ? { categoryId: recognitionResult.data.categoryId }
           : {}),
-        note: recognitionResult.data.note,
+        abv: recognitionResult.data.abv,
+        volume: recognitionResult.data.volume,
+        tastingNotes: recognitionResult.data.tastingNotes,
       }
     : undefined
+  // Phase 8 (D-01/D-06/D-10): the raw scan response, passed straight through
+  // to AddEditIngredientView so it can derive reconciliation Alerts, the
+  // source-honesty badge, and the product photo — never pre-shaped into a
+  // diff here.
+  const webLookupResult = recognitionResult?.success ? recognitionResult.data : undefined
   const confidenceWarning = recognitionResult?.success
     ? recognitionResult.data.confidence < LOW_CONFIDENCE_THRESHOLD
     : undefined
@@ -281,6 +288,7 @@ export function IngredientsTab() {
           confidenceWarning={confidenceWarning}
           recognitionError={recognitionError}
           suggestedCategoryName={suggestedCategoryName}
+          webLookupResult={webLookupResult}
         />
       )}
       {view === 'scan-preview' && photoFile && (
