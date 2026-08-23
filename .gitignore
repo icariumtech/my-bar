@@ -6,3 +6,7 @@ data
 *.db-wal
 *.db-journal
 .env
+
+# Real bottle photos for the eval reference dataset (T-08-10) — never
+# committed, owner-supplied only. See apps/server/scripts/fixtures/README.md.
+apps/server/scripts/fixtures/photos/

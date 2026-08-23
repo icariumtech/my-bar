@@ -1,0 +1,167 @@
+[
+  {
+    "id": "clear-01",
+    "photoPath": "scripts/fixtures/photos/clear-01.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "clear-02",
+    "photoPath": "scripts/fixtures/photos/clear-02.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "clear-03",
+    "photoPath": "scripts/fixtures/photos/clear-03.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "clear-04",
+    "photoPath": "scripts/fixtures/photos/clear-04.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "clear-05",
+    "photoPath": "scripts/fixtures/photos/clear-05.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "ambiguous-01",
+    "photoPath": "scripts/fixtures/photos/ambiguous-01.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "ambiguous-02",
+    "photoPath": "scripts/fixtures/photos/ambiguous-02.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "ambiguous-03",
+    "photoPath": "scripts/fixtures/photos/ambiguous-03.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "ambiguous-04",
+    "photoPath": "scripts/fixtures/photos/ambiguous-04.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "worn-01",
+    "photoPath": "scripts/fixtures/photos/worn-01.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "worn-02",
+    "photoPath": "scripts/fixtures/photos/worn-02.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "worn-03",
+    "photoPath": "scripts/fixtures/photos/worn-03.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  },
+  {
+    "id": "discontinued-01",
+    "photoPath": "scripts/fixtures/photos/discontinued-01.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": false
+  },
+  {
+    "id": "discontinued-02",
+    "photoPath": "scripts/fixtures/photos/discontinued-02.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": false
+  },
+  {
+    "id": "garbage-01",
+    "photoPath": "scripts/fixtures/photos/garbage-01.jpg",
+    "expected": {
+      "name": "REPLACE_WITH_REAL_NAME",
+      "category": "REPLACE_WITH_REAL_CATEGORY",
+      "abv": "REPLACE_WITH_REAL_ABV",
+      "volume": "REPLACE_WITH_REAL_VOLUME"
+    },
+    "expectWebResult": true
+  }
+]
