@@ -127,21 +127,34 @@ export function IngredientsTab() {
     // T-06-07: guard against re-entry (double-tap) at the state layer, on
     // top of ScanBottleView's own loading-driven disabled rendering.
     if (!photoFile || recognizeBottle.isPending) return
+    // Quick 260822-qzy: the try/catch below is narrowed to cover ONLY the
+    // recognition call itself (convertAndRotatePhoto + mutateAsync) — a bug
+    // in the post-success duplicate-match logic below must never be caught
+    // here and mislabeled as a recognition failure. `result` is declared
+    // outside the try so TS's control-flow analysis treats it as definitely
+    // assigned after the try/catch (the catch block always returns).
+    let result: RecognizeBottleOutput
     try {
       const base64 = await convertAndRotatePhoto(photoFile)
-      const result = await recognizeBottle.mutateAsync(base64)
-      setRecognitionResult({ success: true, data: result })
-      // Quick 260822-h04: catch a rescan of a bottle already in inventory
-      // before it becomes a duplicate ingredient row — route to the
-      // duplicate-confirmation screen instead of the prefilled add form.
-      const match = findIngredientMatch(result.name, ingredients.data ?? [])
-      if (match) {
-        setMatchedIngredient(match)
-        setView('duplicate')
-        return
-      }
-    } catch {
+      result = await recognizeBottle.mutateAsync(base64)
+    } catch (err) {
+      console.error('handleUsePhoto: bottle recognition failed, degrading to manual entry', err)
       setRecognitionResult({ success: false })
+      setView('add')
+      return
+    }
+    setRecognitionResult({ success: true, data: result })
+    // Quick 260822-h04: catch a rescan of a bottle already in inventory
+    // before it becomes a duplicate ingredient row — route to the
+    // duplicate-confirmation screen instead of the prefilled add form.
+    // Deliberately OUTSIDE the try/catch above (Quick 260822-qzy) — a bug
+    // here must surface as a real error, never as a false "couldn't
+    // recognize this bottle" message.
+    const match = findIngredientMatch(result.name, ingredients.data ?? [])
+    if (match) {
+      setMatchedIngredient(match)
+      setView('duplicate')
+      return
     }
     setView('add')
   }

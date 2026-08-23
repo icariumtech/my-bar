@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Category, Ingredient } from '@my-bar/shared'
 import { IngredientsTab } from './IngredientsTab.js'
@@ -326,6 +326,8 @@ describe('IngredientsTab', () => {
     stubFetch({ recognizeResponse: 'failure' })
     renderTab()
 
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
     await screen.findByText('Havana Club')
 
     selectPhoto()
@@ -336,6 +338,79 @@ describe('IngredientsTab', () => {
       await screen.findByText("Couldn't recognize this bottle. Please enter details manually."),
     ).toBeInTheDocument()
     expect(screen.getByLabelText('Name')).toHaveValue('')
+
+    // Quick 260822-qzy: the narrowed try/catch now logs the caught error for
+    // diagnosis on a genuine recognition failure.
+    expect(consoleErrorSpy).toHaveBeenCalled()
+    consoleErrorSpy.mockRestore()
+  })
+
+  it('a downstream bug in the post-success duplicate-match check is never mislabeled as a recognition failure (narrowed try/catch, Quick 260822-qzy)', async () => {
+    const malformedIngredient = {
+      ...FIXTURE_INGREDIENTS[0]!,
+      id: 'aaaaaaaa-9999-9999-9999-999999999999',
+      // Stand-in for a downstream data bug — findIngredientMatch's
+      // `i.name.trim()` throws a TypeError on a null name, but only AFTER
+      // recognizeBottle.mutateAsync has already resolved successfully.
+      name: null as unknown as string,
+    }
+    stubFetch({
+      recognizeResponse: 'success',
+      ingredients: [...FIXTURE_INGREDIENTS, malformedIngredient],
+    })
+    renderTab()
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    // The button's onClick never awaits handleUsePhoto, so the downstream
+    // throw becomes a genuinely unhandled promise rejection — that's this
+    // test's whole point (proving the narrowed try/catch structurally
+    // cannot catch it). `window.addEventListener('unhandledrejection', ...)`
+    // is the correct app-level signal to assert against, but Vitest's own
+    // Node-level `process.on('unhandledRejection', ...)` tracking (which
+    // decides the test-run's exit code) is a separate listener entirely and
+    // is NOT silenced by `preventDefault()` on the jsdom window event —
+    // temporarily detaching Vitest's own process-level listener (and
+    // restoring it in `finally`) is the only way to keep this intentional
+    // rejection from failing the overall run.
+    window.addEventListener('unhandledrejection', (e) => e.preventDefault(), { once: true })
+    const originalRejectionListeners = process.listeners('unhandledRejection')
+    process.removeAllListeners('unhandledRejection')
+    process.once('unhandledRejection', () => {})
+
+    try {
+      await screen.findByText('Havana Club')
+
+      selectPhoto()
+      fireEvent.click(await screen.findByRole('button', { name: 'Use this photo' }))
+
+      // Confirms the recognize call itself resolved before the downstream
+      // throw — the loading state clears normally.
+      await waitFor(() =>
+        expect(screen.queryByText('Recognizing bottle...')).not.toBeInTheDocument(),
+      )
+      // The mutation's own isPending-false commit and handleUsePhoto's own
+      // post-await continuation (where the downstream throw happens) land
+      // in separate React commits — yield back to the microtask queue once
+      // more so any further state updates the continuation schedules have
+      // a chance to flush before asserting the final, settled DOM.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+
+      expect(
+        screen.queryByText("Couldn't recognize this bottle. Please enter details manually."),
+      ).not.toBeInTheDocument()
+
+      // The narrower catch block was never entered for this downstream bug
+      // — console.error was never called with the genuine-failure
+      // diagnostic.
+      const failureLogCalls = consoleErrorSpy.mock.calls.filter(([first]) =>
+        typeof first === 'string' && first.includes('handleUsePhoto'),
+      )
+      expect(failureLogCalls).toHaveLength(0)
+    } finally {
+      process.removeAllListeners('unhandledRejection')
+      originalRejectionListeners.forEach((listener) => process.on('unhandledRejection', listener))
+      consoleErrorSpy.mockRestore()
+    }
   })
 
   it('tapping "Retake" on the preview screen discards the photo and re-opens the file picker without ever opening AddEditIngredientView (D-03)', async () => {
