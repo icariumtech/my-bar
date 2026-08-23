@@ -1,17 +1,21 @@
 import type { FastifyPluginAsync, FastifyPluginOptions } from 'fastify'
 import type { ZodTypeProvider } from '@fastify/type-provider-zod'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { z } from 'zod'
 import {
+  backfillBottlesInput,
+  backfillBottlesOutput,
   bottleRecognitionExtraction,
   recognizeBottleInput,
   recognizeBottleOutput,
+  webOnlyVerificationExtraction,
+  type BackfillBottleResult,
   type BottleRecognitionExtraction,
   type WebVerifiedFields,
 } from '@my-bar/shared'
 import { db as defaultDb } from '../db/client.js'
-import { categories } from '../db/schema.js'
+import { categories, ingredients } from '../db/schema.js'
 import { getAnthropicClient } from '../anthropic.js'
 import { fetchAndProcessProductPhoto } from '../utils/imageProcessing.js'
 
@@ -339,6 +343,83 @@ export async function extractBottleViaVisionAndWeb(
   }
 }
 
+// D-07: the backfill pass's prompt — verifies an already-known bottle
+// identity (name + category, no photo) against the web, rather than
+// extracting fresh details from a label image. Mirrors
+// buildExtractionPrompt's webVerified/productPhotoUrl structured-output
+// contract (D-02/D-03), adapted to a no-photo, already-known-identity
+// context.
+export function buildWebOnlyLookupPrompt(name: string, category: string): string {
+  return (
+    `Use the web search tool to verify this already-inventoried bottle: "${name}" (category: ${category}). ` +
+    'Search for official product information to confirm or refine its name, category, ABV, volume/size, and tasting notes, and to find a usable product photo URL. ' +
+    'When you find something useful, populate the "webVerified" object with whatever fields you can confirm (name, category, abv, volume, tastingNotes) and set "productPhotoUrl" if you find one. ' +
+    'Leave "webVerified" entirely absent when you do not find anything useful.'
+  )
+}
+
+// D-07: the backfill pass's per-ingredient lookup — the same
+// messages.create() + tools + structured-output pattern as
+// extractBottleViaVisionAndWeb, but with a text-only content array (no
+// image block, since the bottle's identity is already known from the
+// stored ingredient row, not a fresh photo). A refusal or missing parse
+// degrades to "nothing found" (webVerified: undefined) rather than
+// throwing — unlike the scan flow's photo-extraction refusal, a refusal on
+// a text-only verification prompt should never fail the whole batch item
+// (D-03).
+export async function verifyBottleViaWebSearch(
+  client: AnthropicVisionClient,
+  name: string,
+  category: string,
+  logger?: { warn: (obj: unknown, msg?: string) => void },
+): Promise<{
+  webVerified: WebVerifiedFields | undefined
+  webSearchPerformed: boolean
+  webSearchError: string | undefined
+  webResultsFound: boolean
+  productPhotoBuffer: Buffer | undefined
+}> {
+  const prompt = buildWebOnlyLookupPrompt(name, category)
+
+  const response = await client.messages.create({
+    model: 'claude-sonnet-5',
+    max_tokens: 2048,
+    output_config: {
+      effort: 'low',
+      format: zodOutputFormat(webOnlyVerificationExtraction),
+    },
+    tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }],
+    messages: [
+      {
+        role: 'user',
+        content: [{ type: 'text', text: prompt }],
+      },
+    ],
+  })
+
+  const refusedOrEmpty = response.stop_reason === 'refusal' || response.parsed_output === null
+  const webVerified = refusedOrEmpty ? undefined : response.parsed_output?.webVerified
+  const productPhotoUrl = refusedOrEmpty ? undefined : response.parsed_output?.productPhotoUrl
+
+  const { webSearchPerformed, webSearchError, webResultsFound } = parseWebSearchToolBlocks(
+    response.content,
+  )
+
+  let productPhotoBuffer: Buffer | undefined
+  if (productPhotoUrl && !webSearchError) {
+    try {
+      productPhotoBuffer = await fetchAndProcessProductPhoto(productPhotoUrl)
+    } catch (err) {
+      // D-03: a photo-fetch failure never blocks the lookup result — log
+      // and continue without a photo.
+      logger?.warn({ err }, 'Failed to fetch/process product photo, continuing without one')
+      productPhotoBuffer = undefined
+    }
+  }
+
+  return { webVerified, webSearchPerformed, webSearchError, webResultsFound, productPhotoBuffer }
+}
+
 interface BottlesRoutesOptions extends FastifyPluginOptions {
   // Injection point for tests (src/routes/bottles.test.ts), same pattern as
   // ingredients.ts/categories.ts — defaults to the real db in normal server
@@ -467,6 +548,88 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
         app.log.error(err)
         return reply.status(500).send({ error: 'Vision recognition failed' })
       }
+    },
+  )
+
+  // POST /api/bottles/backfill — D-07's manual, owner-triggered backfill
+  // pass: a text-only (no photo) web-search verification lookup over
+  // already-inventoried ingredients. Read-only against ingredients/
+  // categories (T-08-12) — every write happens later through the existing
+  // owner-confirmed PATCH /api/ingredients/:id path, one explicitly-
+  // approved field at a time (BackfillReviewView, this plan's Task 2).
+  app.withTypeProvider<ZodTypeProvider>().post(
+    '/backfill',
+    {
+      schema: {
+        body: backfillBottlesInput,
+        response: {
+          200: backfillBottlesOutput,
+        },
+      },
+    },
+    async (request, reply) => {
+      // Branch with a plain if, not a dynamic query builder — matches this
+      // codebase's existing straightforward-conditionals style.
+      let targets: { id: string; name: string; categoryName: string }[]
+      if (request.body.ingredientIds) {
+        targets = db
+          .select({ id: ingredients.id, name: ingredients.name, categoryName: categories.name })
+          .from(ingredients)
+          .innerJoin(categories, eq(ingredients.categoryId, categories.id))
+          .where(inArray(ingredients.id, request.body.ingredientIds))
+          .all()
+      } else {
+        targets = db
+          .select({ id: ingredients.id, name: ingredients.name, categoryName: categories.name })
+          .from(ingredients)
+          .innerJoin(categories, eq(ingredients.categoryId, categories.id))
+          .all()
+      }
+
+      // Resolved lazily, same as /recognize above — never at plugin
+      // registration time (D-40).
+      const anthropicClient = (opts.anthropicClient ?? getAnthropicClient()) as AnthropicVisionClient
+
+      // Sequential, not Promise.all — one Claude call per ingredient at a
+      // time (08-AI-SPEC.md Section 4b rationale, mirrors Plan 08-04's eval
+      // script). A single failing lookup is caught here and degrades that
+      // one row rather than aborting the batch or failing the whole
+      // request (D-03 extended to backfill).
+      const results: BackfillBottleResult[] = []
+      for (const target of targets) {
+        try {
+          const {
+            webVerified,
+            webSearchPerformed,
+            webSearchError,
+            webResultsFound,
+            productPhotoBuffer,
+          } = await verifyBottleViaWebSearch(anthropicClient, target.name, target.categoryName, app.log)
+
+          results.push({
+            ingredientId: target.id,
+            name: target.name,
+            webVerified,
+            webSearchPerformed,
+            webSearchError,
+            webResultsFound,
+            productPhoto: productPhotoBuffer?.toString('base64'),
+          })
+        } catch (err) {
+          app.log.warn(
+            { err, ingredientId: target.id },
+            'Backfill lookup failed for one ingredient, continuing batch',
+          )
+          results.push({
+            ingredientId: target.id,
+            name: target.name,
+            webSearchPerformed: false,
+            webResultsFound: false,
+          })
+        }
+      }
+
+      return reply.status(200).send({ results })
     },
   )
 }
