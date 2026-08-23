@@ -26,14 +26,53 @@ import { fetchAndProcessProductPhoto } from '../utils/imageProcessing.js'
 // D-02: messages.create() replaces messages.parse() entirely this phase —
 // parse() does not accept a `tools` parameter, so every recognition call
 // (scan or future backfill) now goes through create(), which returns raw
-// content blocks (tool use/results) alongside the same parsed_output field.
+// content blocks (tool use/results) only. Unlike messages.parse(), create()
+// does NOT populate a parsed_output field — confirmed against the SDK's own
+// zodOutputFormat() helper source ("This can be passed directly to the
+// .create() method but will not result in any automatic parsing, you'll
+// have to parse the response yourself."). Structured output must be
+// extracted from the final text content block via parseStructuredOutput().
 export interface AnthropicVisionClient {
   messages: {
     create(params: unknown): Promise<{
       stop_reason: string | null
       content: Array<{ type: string; [key: string]: unknown }>
-      parsed_output: BottleRecognitionExtraction | null
     }>
+  }
+}
+
+// Reused zodOutputFormat objects — built once so the same `.parse()`
+// function used to build output_config.format at request time is reused to
+// manually parse the response's text block afterward (messages.create()
+// never auto-populates parsed_output; see AnthropicVisionClient above).
+const bottleRecognitionExtractionFormat = zodOutputFormat(bottleRecognitionExtraction)
+const webOnlyVerificationExtractionFormat = zodOutputFormat(webOnlyVerificationExtraction)
+
+// Extracts and validates the model's structured JSON output from the final
+// text content block(s) of a messages.create() response. Concatenates all
+// text blocks (normally exactly one, at the end, after any tool-use/result
+// blocks) and runs it through the same zodOutputFormat object's .parse()
+// method that messages.parse() would have called automatically — JSON.parse
+// + Zod validation, throwing AnthropicError on either failure. A parse
+// failure (malformed JSON, schema violation, or no text block at all)
+// degrades to undefined rather than throwing, matching this phase's D-03
+// graceful-degradation contract — the caller decides whether "no structured
+// output" is a hard failure (scan) or a soft "nothing found" (backfill).
+function parseStructuredOutput<T>(
+  content: Array<{ type: string; [key: string]: unknown }>,
+  format: { parse: (text: string) => T },
+  logger?: { warn: (obj: unknown, msg?: string) => void },
+): T | undefined {
+  const text = content
+    .filter((block): block is { type: 'text'; text: string } => block.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text)
+    .join('')
+  if (!text) return undefined
+  try {
+    return format.parse(text)
+  } catch (err) {
+    logger?.warn({ err }, 'Failed to parse structured output from response text block')
+    return undefined
   }
 }
 
@@ -276,7 +315,7 @@ export async function extractBottleViaVisionAndWeb(
     max_tokens: 2048,
     output_config: {
       effort: 'low',
-      format: zodOutputFormat(bottleRecognitionExtraction),
+      format: bottleRecognitionExtractionFormat,
     },
     tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }],
     messages: [
@@ -299,12 +338,17 @@ export async function extractBottleViaVisionAndWeb(
 
   // T-06-03 (unchanged): any refusal or missing parse is handled uniformly
   // by the route handler's catch block — never a distinct, more-detailed
-  // error path.
-  if (response.stop_reason === 'refusal' || response.parsed_output === null) {
+  // error path. See AnthropicVisionClient/parseStructuredOutput above:
+  // messages.create() never auto-populates parsed_output, so the structured
+  // extraction must be parsed from the response's text block manually.
+  const extracted =
+    response.stop_reason === 'refusal'
+      ? undefined
+      : parseStructuredOutput(response.content, bottleRecognitionExtractionFormat, logger)
+  if (!extracted) {
     throw new Error('vision_recognition_failed')
   }
 
-  const extracted = response.parsed_output
   const { webSearchPerformed, webSearchError, webResultsFound } = parseWebSearchToolBlocks(
     response.content,
   )
@@ -386,7 +430,7 @@ export async function verifyBottleViaWebSearch(
     max_tokens: 2048,
     output_config: {
       effort: 'low',
-      format: zodOutputFormat(webOnlyVerificationExtraction),
+      format: webOnlyVerificationExtractionFormat,
     },
     tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }],
     messages: [
@@ -397,9 +441,21 @@ export async function verifyBottleViaWebSearch(
     ],
   })
 
-  const refusedOrEmpty = response.stop_reason === 'refusal' || response.parsed_output === null
-  const webVerified = refusedOrEmpty ? undefined : response.parsed_output?.webVerified
-  const productPhotoUrl = refusedOrEmpty ? undefined : response.parsed_output?.productPhotoUrl
+  // messages.create() never populates response.parsed_output — that field
+  // is exclusively a messages.parse() convenience (confirmed against the
+  // SDK's own zod.js helper source: "This can be passed directly to the
+  // .create() method but will not result in any automatic parsing, you'll
+  // have to parse the response yourself."). The model still emits valid
+  // schema-shaped JSON as a final text content block; parseStructuredOutput
+  // below extracts and validates it using the same zodOutputFormat object
+  // passed as output_config.format (its .parse() does JSON.parse + Zod
+  // validation, matching what .parse() would have done automatically).
+  const refusedOrEmpty = response.stop_reason === 'refusal'
+  const parsed = refusedOrEmpty
+    ? undefined
+    : parseStructuredOutput(response.content, webOnlyVerificationExtractionFormat, logger)
+  const webVerified = parsed?.webVerified
+  const productPhotoUrl = parsed?.productPhotoUrl
 
   const { webSearchPerformed, webSearchError, webResultsFound } = parseWebSearchToolBlocks(
     response.content,
@@ -465,10 +521,11 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
       // extractBottleViaVisionAndWeb's typed parameter triggers a full
       // structural check against the SDK's generic, overloaded create()
       // signature, which TS cannot statically reconcile with this file's
-      // deliberately narrow, test-injectable shape. The real client
-      // genuinely does return `parsed_output` at runtime when `output_config`
-      // is set (08-AI-SPEC.md Section 3) — this narrows the type, it does
-      // not change behavior.
+      // deliberately narrow, test-injectable shape. Confirmed against a live
+      // call: messages.create() does NOT return `parsed_output` even with
+      // `output_config` set — 08-AI-SPEC.md Section 3's original guidance on
+      // this point was incorrect; structured output is parsed manually from
+      // the response's text block via parseStructuredOutput() instead.
       const anthropicClient = (opts.anthropicClient ?? getAnthropicClient()) as AnthropicVisionClient
 
       try {
