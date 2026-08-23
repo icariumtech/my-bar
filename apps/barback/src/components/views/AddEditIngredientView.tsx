@@ -1,9 +1,10 @@
 import { useEffect } from 'react'
-import { Alert, Button, Form, Input } from 'antd'
-import type { Ingredient, IngredientInput } from '@my-bar/shared'
+import { Alert, Button, Form, Input, Tag, Typography } from 'antd'
+import type { Ingredient, IngredientInput, RecognizeBottleOutput } from '@my-bar/shared'
 import { useCreateIngredient, useUpdateIngredient } from '../../api/useIngredients.js'
 import { CategoryPicker } from '../pickers/CategoryPicker.js'
 import { FullScreenHeader } from '../FullScreenHeader.js'
+import { ReconciliationField, deriveVerificationBadgeLabel } from '../ReconciliationField.js'
 
 export interface AddEditIngredientViewProps {
   // Absent → create mode (submits through useCreateIngredient). Present →
@@ -13,10 +14,10 @@ export interface AddEditIngredientViewProps {
   // cannot drift between the two flows.
   ingredient?: Ingredient
   onBack: () => void
-  // BOTTLE-03: pre-populates name/category/note from Claude Vision's
-  // extraction when no `ingredient` prop is present (add mode only — edit
-  // mode via `ingredient` always takes priority). Every field remains
-  // editable and existing validation rules are unchanged.
+  // BOTTLE-03: pre-populates name/category/abv/volume/tastingNotes from
+  // Claude Vision's extraction when no `ingredient` prop is present (add
+  // mode only — edit mode via `ingredient` always takes priority). Every
+  // field remains editable and existing validation rules are unchanged.
   prefilled?: Partial<IngredientInput>
   // D-08: shows a dismissible warning banner without blocking form
   // interaction or submission.
@@ -32,6 +33,13 @@ export interface AddEditIngredientViewProps {
   // category is committed (matched-category prefill, edit mode, or the
   // owner's own action).
   suggestedCategoryName?: string
+  // Phase 8 (D-01/D-06/D-10): the raw scan response — carries
+  // webVerified/webSearchPerformed/webSearchError/webResultsFound/
+  // productPhoto. Passed straight through by IngredientsTab.tsx (this
+  // plan's Task 3) rather than pre-shaped into a diff by the caller.
+  // Absent in edit mode (edit mode never carries a fresh scan) and in
+  // manual add mode with no scan.
+  webLookupResult?: RecognizeBottleOutput
 }
 
 const nameRules = [
@@ -39,13 +47,25 @@ const nameRules = [
   { max: 200, message: 'Name must be 200 characters or fewer' },
 ]
 const categoryRules = [{ required: true, message: 'Category is required' }]
-const noteRules = [{ max: 200, message: 'Note must be 200 characters or fewer' }]
+const abvRules = [{ max: 50, message: 'ABV must be 50 characters or fewer' }]
+const volumeRules = [{ max: 50, message: 'Volume/Size must be 50 characters or fewer' }]
+const tastingNotesRules = [
+  { max: 200, message: 'Tasting Notes must be 200 characters or fewer' },
+]
+const notesRules = [{ max: 200, message: 'Notes must be 200 characters or fewer' }]
 
 // D-26/BARBACK-02: full-screen replacement for the old AddEditIngredientForm
 // Modal — same Form, validation rules, and submit logic as before, just a
 // different shell (header + back button instead of Modal chrome) and a
 // CategoryPicker (D-27) in place of the static Select +
 // renderCategoryPopup inline-create pattern.
+//
+// Phase 8 (D-08/D-09): the single Note field split into 4 fields (ABV,
+// Volume/Size, Tasting Notes, Notes) across both the manual and
+// AI-prefilled paths through this one shared form. D-01: per-field
+// reconciliation via ReconciliationField whenever a scan's web-verified
+// value disagrees with the label-read value. D-10: a source-honesty badge.
+// D-06: the fetched product photo, displayed for reference.
 export function AddEditIngredientView({
   ingredient,
   onBack,
@@ -53,6 +73,7 @@ export function AddEditIngredientView({
   confidenceWarning,
   recognitionError,
   suggestedCategoryName,
+  webLookupResult,
 }: AddEditIngredientViewProps) {
   const [form] = Form.useForm<IngredientInput>()
 
@@ -71,14 +92,17 @@ export function AddEditIngredientView({
       form.setFieldsValue({
         name: ingredient.name,
         categoryId: ingredient.categoryId,
-        note: ingredient.note ?? undefined,
+        abv: ingredient.abv ?? undefined,
+        volume: ingredient.volume ?? undefined,
+        tastingNotes: ingredient.tastingNotes ?? undefined,
+        notes: ingredient.notes ?? undefined,
       })
     } else if (prefilled) {
-      form.setFieldsValue(prefilled)
+      form.setFieldsValue({ ...prefilled, productPhoto: webLookupResult?.productPhoto })
     } else {
       form.resetFields()
     }
-  }, [ingredient, prefilled, form])
+  }, [ingredient, prefilled, webLookupResult, form])
 
   async function handleSubmit(values: IngredientInput) {
     try {
@@ -96,6 +120,28 @@ export function AddEditIngredientView({
       // Keep the owner's typed values on failure — do not reset the form.
     }
   }
+
+  // D-01: reconciliation only applies to fresh scans, never edit-mode —
+  // edit mode has no webLookupResult, so labelValue is derived from
+  // `ingredient` there and webValue is always undefined (ReconciliationField
+  // renders null in that case).
+  const labelName = isEditing ? ingredient?.name : prefilled?.name
+  const labelAbv = isEditing ? (ingredient?.abv ?? undefined) : prefilled?.abv
+  const labelVolume = isEditing ? (ingredient?.volume ?? undefined) : prefilled?.volume
+  const labelTastingNotes = isEditing
+    ? (ingredient?.tastingNotes ?? undefined)
+    : prefilled?.tastingNotes
+
+  const webName = webLookupResult?.webVerified?.name
+  const webAbv = webLookupResult?.webVerified?.abv
+  const webVolume = webLookupResult?.webVerified?.volume
+  const webTastingNotes = webLookupResult?.webVerified?.tastingNotes
+
+  const verificationBadgeLabel = deriveVerificationBadgeLabel(
+    webLookupResult?.webSearchPerformed ?? false,
+    webLookupResult?.webSearchError,
+    webLookupResult?.webResultsFound ?? false,
+  )
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
@@ -132,6 +178,17 @@ export function AddEditIngredientView({
             style={{ marginBottom: 16 }}
           />
         )}
+        {/* D-10: source-honesty badge — reads "Verified online" only when
+            the scan's web search actually ran, found results, and did not
+            error; "Label only" when it ran but errored/found nothing;
+            renders nothing when no search ever happened. */}
+        {verificationBadgeLabel && (
+          <div style={{ marginBottom: 16 }}>
+            <Tag color={verificationBadgeLabel === 'Verified online' ? 'green' : 'default'}>
+              {verificationBadgeLabel}
+            </Tag>
+          </div>
+        )}
         {saveFailed && (
           <Alert
             type="error"
@@ -141,6 +198,12 @@ export function AddEditIngredientView({
           />
         )}
         <Form form={form} layout="vertical" onFinish={handleSubmit} requiredMark={false}>
+          <ReconciliationField
+            fieldLabel="Name"
+            labelValue={labelName}
+            webValue={webName}
+            onChoose={(choice) => form.setFieldValue('name', choice === 'web' ? webName : labelName)}
+          />
           <Form.Item name="name" label="Name" rules={nameRules}>
             <Input placeholder="Bombay Sapphire Gin" maxLength={200} />
           </Form.Item>
@@ -149,13 +212,73 @@ export function AddEditIngredientView({
             <CategoryPicker suggestedText={suggestedCategoryName} />
           </Form.Item>
 
-          <Form.Item name="note" label="Note" rules={noteRules}>
-            <Input placeholder="750ml" maxLength={200} />
+          <ReconciliationField
+            fieldLabel="ABV"
+            labelValue={labelAbv}
+            webValue={webAbv}
+            onChoose={(choice) => form.setFieldValue('abv', choice === 'web' ? webAbv : labelAbv)}
+          />
+          <Form.Item name="abv" label="ABV" rules={abvRules}>
+            <Input placeholder="45%" maxLength={50} />
           </Form.Item>
 
-          {/* Plain div — the submit action, not a fourth data field; the
-              form carries exactly three fields (Name, Category, Note) and no
-              stock control (D-08). */}
+          <ReconciliationField
+            fieldLabel="Volume/Size"
+            labelValue={labelVolume}
+            webValue={webVolume}
+            onChoose={(choice) =>
+              form.setFieldValue('volume', choice === 'web' ? webVolume : labelVolume)
+            }
+          />
+          <Form.Item name="volume" label="Volume/Size" rules={volumeRules}>
+            <Input placeholder="750ml" maxLength={50} />
+          </Form.Item>
+
+          <ReconciliationField
+            fieldLabel="Tasting Notes"
+            labelValue={labelTastingNotes}
+            webValue={webTastingNotes}
+            onChoose={(choice) =>
+              form.setFieldValue(
+                'tastingNotes',
+                choice === 'web' ? webTastingNotes : labelTastingNotes,
+              )
+            }
+          />
+          <Form.Item name="tastingNotes" label="Tasting Notes" rules={tastingNotesRules}>
+            <Input placeholder="Juniper-forward, citrus finish" maxLength={200} />
+          </Form.Item>
+
+          <Form.Item name="notes" label="Notes" rules={notesRules}>
+            <Input placeholder="e.g. found at..." maxLength={200} />
+          </Form.Item>
+          <Typography.Text type="secondary" style={{ display: 'block', marginTop: -12, marginBottom: 16 }}>
+            Your own notes — separate from AI-extracted tasting notes
+          </Typography.Text>
+
+          {/* D-06: registers productPhoto as a real Field entity so it
+              flows through onFinish's submitted values when a web-fetched
+              photo was present — never rendered as a visible input, the
+              <img> preview below is the only visual representation. */}
+          <Form.Item name="productPhoto" hidden>
+            <Input type="hidden" />
+          </Form.Item>
+
+          {webLookupResult?.productPhoto && (
+            <img
+              src={`data:image/jpeg;base64,${webLookupResult.productPhoto}`}
+              alt="Fetched product photo"
+              style={{
+                maxHeight: 200,
+                maxWidth: '100%',
+                display: 'block',
+                marginBottom: 16,
+                borderRadius: 8,
+              }}
+            />
+          )}
+
+          {/* Plain div — the submit action, not another data field. */}
           <div>
             <Button
               type="primary"
