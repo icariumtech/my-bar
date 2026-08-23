@@ -5,7 +5,7 @@ milestone_name: AI Vision & Deploy
 current_phase: 06
 status: completed
 stopped_at: Phase 6 UI-SPEC approved
-last_updated: "2026-08-23T01:01:08.650Z"
+last_updated: "2026-08-23T16:38:31.797Z"
 last_activity: 2026-08-21
 last_activity_desc: Phase 06 execution started
 progress:
@@ -165,6 +165,7 @@ None yet.
 | 29 | Add duplicate-bottle detection to Scan Bottle — rescanning an already-inventoried bottle offers Mark In Stock instead of creating a duplicate ingredient | 2026-08-22 | 21489eb | — |
 | 30 | Replace silent auto-create of new categories with owner confirmation (D-10 revision) — unmatched category names now prefill CategoryPicker's search text for edit/approve/pick-existing instead of auto-creating server-side | 2026-08-22 | 976580b | — |
 | 31 | Fix mislabeled recognition failures (narrowed try/catch, added console.error diagnostics) and add dependency-free fuzzy ingredient-name matching with owner-confirmation UI for near-duplicate bottle names | 2026-08-23 | a30eac2 | — |
+| 32 | Always resize+recompress bottle photos before upload (max 1800px, JPEG 0.8), not just when EXIF rotation is needed — fixes camera-photo recognition failures caused by uncompressed 4-10MB photos exceeding the 5MB body limit | 2026-08-23 | 20b9a4c | — |
 
 ### Roadmap Evolution
 
