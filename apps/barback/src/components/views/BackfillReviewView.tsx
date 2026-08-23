@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Typography } from 'antd'
+import { Alert, Button, Typography } from 'antd'
 import type { BackfillBottleResult, Ingredient, IngredientPatch } from '@my-bar/shared'
 import { useUpdateIngredient } from '../../api/useIngredients.js'
 import { FullScreenHeader } from '../FullScreenHeader.js'
@@ -58,6 +58,10 @@ function BackfillReviewRow({
   const [choices, setChoices] = useState<FieldChoices>({})
   const [photoAccepted, setPhotoAccepted] = useState(true)
   const [applied, setApplied] = useState(false)
+  // WR-01: mirrors AddEditIngredientView's `saveFailed` Alert pattern — a
+  // rejected mutateAsync (network error, 404, 400) previously just made the
+  // Apply button stop loading with zero owner-visible feedback.
+  const [applyFailed, setApplyFailed] = useState(false)
 
   const labelValues: Record<ReconcilableField, string | undefined> = {
     name: ingredient.name,
@@ -95,8 +99,13 @@ function BackfillReviewRow({
 
   async function handleApply() {
     if (!hasAcceptedChange) return
-    await updateIngredient.mutateAsync({ id: result.ingredientId, patch })
-    setApplied(true)
+    try {
+      setApplyFailed(false)
+      await updateIngredient.mutateAsync({ id: result.ingredientId, patch })
+      setApplied(true)
+    } catch {
+      setApplyFailed(true)
+    }
   }
 
   return (
@@ -149,6 +158,14 @@ function BackfillReviewRow({
         </div>
       )}
 
+      {applyFailed && (
+        <Alert
+          type="error"
+          title="Couldn't apply — check your connection and try again."
+          showIcon
+          style={{ marginTop: 8 }}
+        />
+      )}
       {applied ? (
         <Typography.Text type="success" style={{ display: 'block', marginTop: 8 }}>
           Applied

@@ -76,6 +76,31 @@ describe('BackfillReviewView', () => {
     })
   })
 
+  // WR-01: a rejected PATCH previously left the owner with zero feedback —
+  // the Apply button just stopped loading.
+  it('shows a failure Alert when the Apply PATCH rejects, and Apply remains clickable to retry', async () => {
+    const fetchMock = vi.fn(() => Promise.resolve({ ok: false, status: 500, json: async () => ({}) } as Response))
+    vi.stubGlobal('fetch', fetchMock)
+    renderView([
+      {
+        ingredientId: FIXTURE_INGREDIENT.id,
+        name: FIXTURE_INGREDIENT.name,
+        webVerified: { abv: '45.2%' },
+        webSearchPerformed: true,
+        webResultsFound: true,
+      },
+    ])
+
+    fireEvent.click(screen.getByText('Web: 45.2%'))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      expect(screen.getByText("Couldn't apply — check your connection and try again.")).toBeInTheDocument()
+    })
+    expect(screen.queryByText('Applied')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument()
+  })
+
   it('a result with webSearchPerformed: false renders "Label only — no new info found" with no Apply button and triggers no fetch calls', () => {
     const fetchMock = stubFetch()
     renderView([
