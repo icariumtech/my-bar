@@ -5,13 +5,31 @@ import { z } from 'zod'
 // map onto the existing 3-field ingredient form (name/category/note).
 // D-07: confidence is self-reported by Claude (0-1), never assumed — a
 // structured-output field, not a treated-as-always-usable parse.
+//
+// Phase 8: `notes` renamed to `tastingNotes` (internal Claude-output field,
+// never exposed to the frontend under its old name — safe to rename; every
+// bottles.ts reference to `.notes` on a parsed extraction is updated to
+// `.tastingNotes`). `webVerified`/`productPhotoUrl` are new, optional —
+// Claude populates them only when it actually searches and finds something
+// (D-02/D-03).
+export const webVerifiedFields = z.object({
+  name: z.string().optional(),
+  category: z.string().optional(),
+  abv: z.string().optional(),
+  volume: z.string().optional(),
+  tastingNotes: z.string().optional(),
+})
+export type WebVerifiedFields = z.infer<typeof webVerifiedFields>
+
 export const bottleRecognitionExtraction = z.object({
   name: z.string(),
   category: z.string(),
   volume: z.string().optional(),
   abv: z.string().optional(),
-  notes: z.string().optional(),
+  tastingNotes: z.string().optional(),
   confidence: z.number().min(0).max(1),
+  webVerified: webVerifiedFields.optional(),
+  productPhotoUrl: z.string().optional(),
 })
 export type BottleRecognitionExtraction = z.infer<typeof bottleRecognitionExtraction>
 
@@ -35,12 +53,27 @@ export type RecognizeBottleInput = z.infer<typeof recognizeBottleInput>
 // free-text guess (when `categoryId` is `null`). This replaces D-10's
 // original silent server-side auto-create with an owner-confirmation step
 // surfaced through `CategoryPicker`'s new `suggestedText` prop.
+// Phase 8: `note` stays exactly as-is (still computed via formatNote() in
+// bottles.ts, for backward compat with apps/barback's IngredientsTab.tsx,
+// which Plan 08-03 — not this plan — migrates off of it). New fields are
+// additive: split abv/volume/tastingNotes, the web-verified reconciliation
+// object (D-01 — both label and web values always present when they
+// differ, never auto-merged), search-outcome metadata (D-03), and a
+// processed product photo (base64 JPEG, D-05).
 export const recognizeBottleOutput = z.object({
   name: z.string(),
   categoryId: z.string().uuid().nullable(),
   suggestedCategoryName: z.string(),
   note: z.string().optional(),
+  abv: z.string().optional(),
+  volume: z.string().optional(),
+  tastingNotes: z.string().optional(),
+  webVerified: webVerifiedFields.optional(),
   confidence: z.number().min(0).max(1),
+  webSearchPerformed: z.boolean(),
+  webSearchError: z.string().optional(),
+  webResultsFound: z.boolean(),
+  productPhoto: z.string().optional(),
 })
 export type RecognizeBottleOutput = z.infer<typeof recognizeBottleOutput>
 
