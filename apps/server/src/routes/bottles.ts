@@ -178,6 +178,11 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
       // T-06-01: bodyLimit rejects an oversized base64 body with 413 before
       // Zod validation or any Claude Vision call ever runs. The
       // recognizeBottleInput .max(8_000_000) bound is defense-in-depth.
+      // Quick task 260823-flt: apps/barback/src/utils/imageConversion.ts's
+      // convertAndRotatePhoto always resizes/recompresses photos client-side
+      // (bounded to MAX_PHOTO_DIMENSION_PX, JPEG quality 0.8) before upload,
+      // so this bodyLimit 413 is now a defense-in-depth backstop rather than
+      // the primary rejection path for oversized freshly-captured camera photos.
       bodyLimit: 5_242_880,
       schema: {
         body: recognizeBottleInput,

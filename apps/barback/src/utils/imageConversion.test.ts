@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import heic2any from 'heic2any'
 import piexif from 'piexifjs'
-import { convertAndRotatePhoto, rotationDegreesForOrientation } from './imageConversion.js'
+import { computeResizedDimensions, convertAndRotatePhoto, rotationDegreesForOrientation } from './imageConversion.js'
 
 // BOTTLE-05: verifies HEIC→JPEG conversion and EXIF orientation correction
 // happen entirely client-side before any network request. jsdom (see
@@ -47,6 +47,16 @@ describe('rotationDegreesForOrientation', () => {
   })
 })
 
+describe('computeResizedDimensions', () => {
+  it.each([
+    [4000, 3000, 1800, { width: 1800, height: 1350 }],
+    [100, 200, 1800, { width: 100, height: 200 }],
+    [1800, 900, 1800, { width: 1800, height: 900 }],
+  ])('computeResizedDimensions(%i, %i, %i) -> %o', (width, height, maxDimension, expected) => {
+    expect(computeResizedDimensions(width, height, maxDimension)).toEqual(expected)
+  })
+})
+
 describe('convertAndRotatePhoto', () => {
   let getContextSpy: ReturnType<typeof vi.spyOn>
   let toBlobSpy: ReturnType<typeof vi.spyOn>
@@ -63,12 +73,18 @@ describe('convertAndRotatePhoto', () => {
 
     // Mock the global Image constructor so `img.onload` fires synchronously
     // once `src` is assigned, with fixed dimensions — jsdom has no real
-    // image decoder to trigger a genuine load event.
+    // image decoder to trigger a genuine load event. naturalWidth/Height are
+    // constructor-settable so individual tests can simulate both a small
+    // (default) and large (freshly-captured camera) photo.
     class MockImage {
       onload: (() => void) | null = null
       onerror: (() => void) | null = null
-      naturalWidth = 100
-      naturalHeight = 200
+      naturalWidth: number
+      naturalHeight: number
+      constructor(naturalWidth = 100, naturalHeight = 200) {
+        this.naturalWidth = naturalWidth
+        this.naturalHeight = naturalHeight
+      }
       set src(_value: string) {
         this.onload?.()
       }
@@ -84,27 +100,30 @@ describe('convertAndRotatePhoto', () => {
     mockedPiexifLoad.mockReset()
   })
 
-  it('resolves a JPEG file with orientation 1 without entering the canvas rotation path', async () => {
+  it('resizes and re-encodes a JPEG file with orientation 1 through the canvas path even though no rotation is needed', async () => {
     mockedPiexifLoad.mockReturnValue(orientationExif(1))
 
     const result = await convertAndRotatePhoto(jpegFile())
 
     expect(typeof result).toBe('string')
     expect(result.startsWith('data:')).toBe(false)
-    expect(getContextSpy).not.toHaveBeenCalled()
+    expect(getContextSpy).toHaveBeenCalled()
+    expect(ctx.rotate).toHaveBeenCalledWith(0)
   })
 
   it('rotates a JPEG file with orientation 6 via canvas transform', async () => {
-    mockedPiexifLoad.mockReturnValue(orientationExif(1))
-    const unrotated = await convertAndRotatePhoto(jpegFile())
-
+    // Both the no-rotation and rotation-needed cases now enter the same
+    // mocked canvas path (which always resolves to the same static
+    // toBlobSpy output), so a "rotated !== unrotated" comparison between two
+    // separate calls is no longer meaningful under the unified resize+rotate
+    // pipeline (quick task 260823-flt) — asserting the rotation mechanics
+    // directly (ctx.rotate/drawImage/toBlob) is the correct check here.
     mockedPiexifLoad.mockReturnValue(orientationExif(6))
     const rotated = await convertAndRotatePhoto(jpegFile())
 
     expect(ctx.rotate).toHaveBeenCalledWith(Math.PI / 2)
     expect(ctx.drawImage).toHaveBeenCalled()
     expect(toBlobSpy).toHaveBeenCalled()
-    expect(rotated).not.toBe(unrotated)
     expect(rotated.startsWith('data:')).toBe(false)
   })
 
@@ -127,13 +146,9 @@ describe('convertAndRotatePhoto', () => {
     })
 
     await expect(convertAndRotatePhoto(jpegFile())).resolves.toEqual(expect.any(String))
-    expect(getContextSpy).not.toHaveBeenCalled()
   })
 
-  it('degrades to the unrotated base64 (never rejects) when canvas rotation fails via Image.onerror', async () => {
-    mockedPiexifLoad.mockReturnValue(orientationExif(1))
-    const unrotated = await convertAndRotatePhoto(jpegFile())
-
+  it('degrades to the pre-canvas base64 (never rejects) when canvas rotation fails via Image.onerror', async () => {
     class FailingImage {
       onload: (() => void) | null = null
       onerror: (() => void) | null = null
@@ -150,9 +165,72 @@ describe('convertAndRotatePhoto', () => {
 
     const result = await convertAndRotatePhoto(jpegFile())
 
-    expect(result).toBe(unrotated)
+    // img.onerror fires before any canvas work happens in
+    // resizeAndRotateBase64Jpeg, so the fallback resolves with the raw,
+    // pre-canvas base64 — jpegFile() wraps the literal 'jpeg-bytes' and
+    // blobToBase64 applies no transformation before this point.
+    expect(result).toBe(btoa('jpeg-bytes'))
     expect(consoleErrorSpy).toHaveBeenCalled()
 
     consoleErrorSpy.mockRestore()
+  })
+
+  it('resizes a large photo down to fit the max dimension bound even when no rotation is needed', async () => {
+    class LargeMockImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      naturalWidth = 4000
+      naturalHeight = 3000
+      set src(_value: string) {
+        this.onload?.()
+      }
+    }
+    vi.stubGlobal('Image', LargeMockImage)
+    mockedPiexifLoad.mockReturnValue(orientationExif(1))
+
+    const result = await convertAndRotatePhoto(jpegFile())
+
+    expect(getContextSpy).toHaveBeenCalled()
+    expect(ctx.drawImage).toHaveBeenCalledWith(expect.anything(), -900, -675, 1800, 1350)
+    const canvasInstance = getContextSpy.mock.instances[0] as HTMLCanvasElement
+    expect(canvasInstance.width).toBe(1800)
+    expect(canvasInstance.height).toBe(1350)
+    expect(typeof result).toBe('string')
+  })
+
+  it('does not upscale an already-small photo', async () => {
+    mockedPiexifLoad.mockReturnValue(orientationExif(1))
+
+    await convertAndRotatePhoto(jpegFile())
+
+    expect(getContextSpy).toHaveBeenCalled()
+    expect(ctx.drawImage).toHaveBeenCalledWith(expect.anything(), -50, -100, 100, 200)
+    const canvasInstance = getContextSpy.mock.instances[0] as HTMLCanvasElement
+    expect(canvasInstance.width).toBe(100)
+    expect(canvasInstance.height).toBe(200)
+  })
+
+  it('resizes AND rotates a large photo in the same canvas pass when both are needed', async () => {
+    class LargeMockImage {
+      onload: (() => void) | null = null
+      onerror: (() => void) | null = null
+      naturalWidth = 4000
+      naturalHeight = 3000
+      set src(_value: string) {
+        this.onload?.()
+      }
+    }
+    vi.stubGlobal('Image', LargeMockImage)
+    mockedPiexifLoad.mockReturnValue(orientationExif(6))
+
+    const result = await convertAndRotatePhoto(jpegFile())
+
+    expect(ctx.rotate).toHaveBeenCalledWith(Math.PI / 2)
+    expect(ctx.drawImage).toHaveBeenCalledWith(expect.anything(), -900, -675, 1800, 1350)
+    const canvasInstance = getContextSpy.mock.instances[0] as HTMLCanvasElement
+    // 90-degree rotation swaps the resized target dims for the canvas itself
+    expect(canvasInstance.width).toBe(1350)
+    expect(canvasInstance.height).toBe(1800)
+    expect(typeof result).toBe('string')
   })
 })
