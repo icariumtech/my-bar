@@ -39,6 +39,18 @@ function renderView(results: BackfillBottleResult[], ingredients: Ingredient[] =
   )
 }
 
+function renderViewWithClient(
+  queryClient: QueryClient,
+  results: BackfillBottleResult[],
+  ingredients: Ingredient[],
+) {
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <BackfillReviewView results={results} ingredients={ingredients} onBack={vi.fn()} />
+    </QueryClientProvider>,
+  )
+}
+
 // D-07/T-08-12: the backfill batch's review screen — reuses Plan 08-03's
 // ReconciliationField per differing field, and only sends an explicitly
 // "web"-picked field through PATCH /api/ingredients/:id (never a silent
@@ -118,6 +130,49 @@ describe('BackfillReviewView', () => {
     expect(screen.queryByText('Label only — no new info found')).not.toBeInTheDocument()
     expect(screen.getByAltText('Fetched product photo')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled()
+  })
+
+  // WR-04: once applied, the row must keep showing "Applied" even after the
+  // subsequent `ingredients` refetch (simulated here via `rerender` with an
+  // updated `ingredients` prop) makes `hasNewInfo` re-evaluate to false
+  // because the applied field was the row's only differing field.
+  it('keeps showing "Applied" after the ingredients refetch removes the only differing field', async () => {
+    const fetchMock = stubFetch()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const results: BackfillBottleResult[] = [
+      {
+        ingredientId: FIXTURE_INGREDIENT.id,
+        name: FIXTURE_INGREDIENT.name,
+        webVerified: { abv: '45.2%' },
+        webSearchPerformed: true,
+        webResultsFound: true,
+      },
+    ]
+
+    const { rerender } = renderViewWithClient(queryClient, results, [FIXTURE_INGREDIENT])
+
+    fireEvent.click(screen.getByText('Web: 45.2%'))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalled()
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Applied')).toBeInTheDocument()
+    })
+
+    // Simulate the post-Apply `ingredients` refetch resolving with the
+    // now-matching ABV — the exact condition that previously flipped the
+    // row back to "Label only — no new info found".
+    const updatedIngredient: Ingredient = { ...FIXTURE_INGREDIENT, abv: '45.2%' }
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <BackfillReviewView results={results} ingredients={[updatedIngredient]} onBack={vi.fn()} />
+      </QueryClientProvider>,
+    )
+
+    expect(screen.getByText('Applied')).toBeInTheDocument()
+    expect(screen.queryByText('Label only — no new info found')).not.toBeInTheDocument()
   })
 
   it('a result with webSearchPerformed: false renders "Label only — no new info found" with no Apply button and triggers no fetch calls', () => {

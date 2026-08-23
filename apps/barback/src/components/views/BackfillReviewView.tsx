@@ -90,6 +90,25 @@ function BackfillReviewRow({
     tastingNotes: result.webVerified?.tastingNotes,
   }
 
+  // WR-04: checked before the "no new info" early return below, and takes
+  // priority over it. `useUpdateIngredient`'s success path invalidates the
+  // `ingredients` query, so if the field(s) just applied were this row's
+  // *only* differing field(s), the next refetch updates `ingredient` such
+  // that `hasNewInfo(result, ingredient)` now evaluates to false — without
+  // this check first, the row would fall into the "Label only" branch
+  // right after a successful Apply, making the change look like it was
+  // never recorded.
+  if (applied) {
+    return (
+      <div style={{ padding: 12, borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
+        <Typography.Text strong>{ingredient.name}</Typography.Text>
+        <Typography.Text type="success" style={{ display: 'block', marginTop: 8 }}>
+          Applied
+        </Typography.Text>
+      </div>
+    )
+  }
+
   if (!hasNewInfo(result, ingredient)) {
     return (
       <div style={{ padding: 12, borderBottom: '1px solid rgba(255,255,255,0.1)' }}>
@@ -180,22 +199,19 @@ function BackfillReviewRow({
           style={{ marginTop: 8 }}
         />
       )}
-      {applied ? (
-        <Typography.Text type="success" style={{ display: 'block', marginTop: 8 }}>
-          Applied
-        </Typography.Text>
-      ) : (
-        <Button
-          size="small"
-          type="primary"
-          loading={updateIngredient.isPending}
-          disabled={!hasAcceptedChange}
-          onClick={handleApply}
-          style={{ marginTop: 8 }}
-        >
-          Apply
-        </Button>
-      )}
+      {/* WR-04: no `applied` branch needed here — the early return above
+          already renders the "Applied" success state once `applied` is
+          true, so this point is only ever reached while still unapplied. */}
+      <Button
+        size="small"
+        type="primary"
+        loading={updateIngredient.isPending}
+        disabled={!hasAcceptedChange}
+        onClick={handleApply}
+        style={{ marginTop: 8 }}
+      >
+        Apply
+      </Button>
     </div>
   )
 }
