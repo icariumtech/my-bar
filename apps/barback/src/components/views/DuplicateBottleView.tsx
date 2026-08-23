@@ -8,6 +8,11 @@ export interface DuplicateBottleViewProps {
   onAddAnyway: () => void
   onBack: () => void
   marking: boolean
+  // Quick 260822-qzy: true when this match came from findFuzzyIngredientMatch
+  // (a near-duplicate name, not an exact match) — swaps the confident copy
+  // for uncertain copy naming the matched ingredient. Both actions
+  // (Mark in stock / Add as new anyway) are unaffected either way.
+  isFuzzyMatch: boolean
 }
 
 // Quick 260822-h04: confirmation screen shown when a rescanned bottle's name
@@ -20,6 +25,7 @@ export function DuplicateBottleView({
   onAddAnyway,
   onBack,
   marking,
+  isFuzzyMatch,
 }: DuplicateBottleViewProps) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
@@ -32,13 +38,22 @@ export function DuplicateBottleView({
           overflow: 'auto',
         }}
       >
-        <Alert
-          type="info"
-          showIcon
-          title="This bottle is already in your inventory"
-          description={ingredient.name}
-          style={{ marginBottom: 16 }}
-        />
+        {isFuzzyMatch ? (
+          <Alert
+            type="info"
+            showIcon
+            title={`This might be ${ingredient.name}, already in your inventory`}
+            style={{ marginBottom: 16 }}
+          />
+        ) : (
+          <Alert
+            type="info"
+            showIcon
+            title="This bottle is already in your inventory"
+            description={ingredient.name}
+            style={{ marginBottom: 16 }}
+          />
+        )}
 
         <div className="flex flex-col gap-sm" style={{ marginTop: 16 }}>
           {ingredient.inStock ? (

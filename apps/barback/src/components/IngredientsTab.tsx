@@ -8,7 +8,7 @@ import { AddEditIngredientView } from './views/AddEditIngredientView.js'
 import { ScanBottleView } from './views/ScanBottleView.js'
 import { DuplicateBottleView } from './views/DuplicateBottleView.js'
 import { convertAndRotatePhoto } from '../utils/imageConversion.js'
-import { findIngredientMatch } from '../utils/ingredientMatch.js'
+import { findFuzzyIngredientMatch, findIngredientMatch } from '../utils/ingredientMatch.js'
 import { useRecognizeBottle } from '../api/useRecognizeBottle.js'
 import { useIngredients, useToggleStock } from '../api/useIngredients.js'
 
@@ -72,6 +72,11 @@ export function IngredientsTab() {
   // recognitionResult is cleared, so a stale match never leaks into a
   // later manual add/edit or scan session.
   const [matchedIngredient, setMatchedIngredient] = useState<Ingredient>()
+  // Quick 260822-qzy: true when matchedIngredient came from
+  // findFuzzyIngredientMatch (a near-duplicate name) rather than an exact
+  // findIngredientMatch hit — reset alongside matchedIngredient everywhere
+  // so a stale fuzzy flag never leaks into a later session.
+  const [isFuzzyMatch, setIsFuzzyMatch] = useState(false)
   // 260821-wia: two hidden inputs instead of one — Android's browser
   // collapses a single `<input capture>` into a camera-only flow, so the
   // camera and library pickers must be separate always-mounted inputs
@@ -89,6 +94,7 @@ export function IngredientsTab() {
   function openAdd() {
     setRecognitionResult(undefined)
     setMatchedIngredient(undefined)
+    setIsFuzzyMatch(false)
     setPhotoFile(undefined)
     setEditing(undefined)
     setView('add')
@@ -97,6 +103,7 @@ export function IngredientsTab() {
   function openEdit(ingredient: Ingredient) {
     setRecognitionResult(undefined)
     setMatchedIngredient(undefined)
+    setIsFuzzyMatch(false)
     setPhotoFile(undefined)
     setEditing(ingredient)
     setView('add')
@@ -127,21 +134,44 @@ export function IngredientsTab() {
     // T-06-07: guard against re-entry (double-tap) at the state layer, on
     // top of ScanBottleView's own loading-driven disabled rendering.
     if (!photoFile || recognizeBottle.isPending) return
+    // Quick 260822-qzy: the try/catch below is narrowed to cover ONLY the
+    // recognition call itself (convertAndRotatePhoto + mutateAsync) — a bug
+    // in the post-success duplicate-match logic below must never be caught
+    // here and mislabeled as a recognition failure. `result` is declared
+    // outside the try so TS's control-flow analysis treats it as definitely
+    // assigned after the try/catch (the catch block always returns).
+    let result: RecognizeBottleOutput
     try {
       const base64 = await convertAndRotatePhoto(photoFile)
-      const result = await recognizeBottle.mutateAsync(base64)
-      setRecognitionResult({ success: true, data: result })
-      // Quick 260822-h04: catch a rescan of a bottle already in inventory
-      // before it becomes a duplicate ingredient row — route to the
-      // duplicate-confirmation screen instead of the prefilled add form.
-      const match = findIngredientMatch(result.name, ingredients.data ?? [])
-      if (match) {
-        setMatchedIngredient(match)
-        setView('duplicate')
-        return
-      }
-    } catch {
+      result = await recognizeBottle.mutateAsync(base64)
+    } catch (err) {
+      console.error('handleUsePhoto: bottle recognition failed, degrading to manual entry', err)
       setRecognitionResult({ success: false })
+      setView('add')
+      return
+    }
+    setRecognitionResult({ success: true, data: result })
+    // Quick 260822-h04: catch a rescan of a bottle already in inventory
+    // before it becomes a duplicate ingredient row — route to the
+    // duplicate-confirmation screen instead of the prefilled add form.
+    // Deliberately OUTSIDE the try/catch above (Quick 260822-qzy) — a bug
+    // here must surface as a real error, never as a false "couldn't
+    // recognize this bottle" message.
+    const match = findIngredientMatch(result.name, ingredients.data ?? [])
+    if (match) {
+      setMatchedIngredient(match)
+      setIsFuzzyMatch(false)
+      setView('duplicate')
+      return
+    }
+    // Quick 260822-qzy: only checked when the exact match above finds
+    // nothing — exact match always takes priority over a fuzzy candidate.
+    const fuzzyMatch = findFuzzyIngredientMatch(result.name, ingredients.data ?? [])
+    if (fuzzyMatch) {
+      setMatchedIngredient(fuzzyMatch)
+      setIsFuzzyMatch(true)
+      setView('duplicate')
+      return
     }
     setView('add')
   }
@@ -152,6 +182,7 @@ export function IngredientsTab() {
       await toggleStock.mutateAsync({ id: matchedIngredient.id, inStock: true })
       setRecognitionResult(undefined)
       setMatchedIngredient(undefined)
+      setIsFuzzyMatch(false)
       setView('list')
     } catch {
       // useToggleStock's own onError already surfaces a message.error
@@ -166,6 +197,7 @@ export function IngredientsTab() {
     setPhotoFile(undefined)
     setRecognitionResult(undefined)
     setMatchedIngredient(undefined)
+    setIsFuzzyMatch(false)
     setView('list')
     lastInputRef.current?.click()
   }
@@ -177,6 +209,7 @@ export function IngredientsTab() {
     setPhotoFile(undefined)
     setRecognitionResult(undefined)
     setMatchedIngredient(undefined)
+    setIsFuzzyMatch(false)
     setView('list')
   }
 
@@ -241,6 +274,7 @@ export function IngredientsTab() {
           onBack={() => {
             setRecognitionResult(undefined)
             setMatchedIngredient(undefined)
+            setIsFuzzyMatch(false)
             setView('list')
           }}
           prefilled={prefilled}
@@ -262,14 +296,17 @@ export function IngredientsTab() {
         <DuplicateBottleView
           ingredient={matchedIngredient}
           marking={toggleStock.isPending}
+          isFuzzyMatch={isFuzzyMatch}
           onMarkInStock={handleMarkInStock}
           onAddAnyway={() => {
             setMatchedIngredient(undefined)
+            setIsFuzzyMatch(false)
             setView('add')
           }}
           onBack={() => {
             setRecognitionResult(undefined)
             setMatchedIngredient(undefined)
+            setIsFuzzyMatch(false)
             setView('list')
           }}
         />
