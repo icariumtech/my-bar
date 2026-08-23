@@ -129,6 +129,7 @@ Phases execute in numeric order: 1 → 2 → 2.1 → 3 → 4 → 5 → 6 → 7
 **Plans:** 0 plans
 
 **Notes (seed for discussion, not locked):**
+
 - Motivating question from the owner: "is the detection just AI parsing the label itself, or is it accessing the internet to look up the bottle?" — currently it's pure label-parsing (Claude Sonnet 5 Vision reading the photo, zero internet/tool access), which is why category names and label details are exactly what's printed rather than cross-checked against anything (e.g. "Kentucky Straight Bourbon Whiskey" instead of "Bourbon").
 - Candidate capability: give Claude a web-search tool during bottle recognition to verify/enrich the label-read extraction (e.g. confirm the product name/category against real product info, fill gaps a blurry or partial-label photo leaves blank).
 - Possibly related to an existing **deferred idea from Phase 6's discuss-phase** (see `.planning/phases/06-ai-bottle-photo-recognition/06-CONTEXT.md` `<deferred>`): web-searching for an official product photo to attach to the ingredient (plus a backfill pass over existing ingredients). That deferred idea is about fetching a product *photo*; this phase is about verifying/enriching the *identification* itself — related but distinct capabilities. Worth deciding at discuss-phase whether these fold into one phase or stay separate.
