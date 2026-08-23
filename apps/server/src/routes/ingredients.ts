@@ -41,6 +41,11 @@ export const ingredientsRoutes: FastifyPluginAsync<IngredientsRoutesOptions> = a
           categoryName: categories.name,
           note: ingredients.note,
           inStock: ingredients.inStock,
+          abv: ingredients.abv,
+          volume: ingredients.volume,
+          tastingNotes: ingredients.tastingNotes,
+          notes: ingredients.notes,
+          productPhoto: ingredients.productPhoto,
         })
         .from(ingredients)
         .innerJoin(categories, eq(ingredients.categoryId, categories.id))
@@ -78,6 +83,11 @@ export const ingredientsRoutes: FastifyPluginAsync<IngredientsRoutesOptions> = a
             name: request.body.name,
             categoryId: request.body.categoryId,
             note: request.body.note ?? null,
+            abv: request.body.abv ?? null,
+            volume: request.body.volume ?? null,
+            tastingNotes: request.body.tastingNotes ?? null,
+            notes: request.body.notes ?? null,
+            productPhoto: request.body.productPhoto ?? null,
           })
           .run()
       } catch (err) {
@@ -98,6 +108,11 @@ export const ingredientsRoutes: FastifyPluginAsync<IngredientsRoutesOptions> = a
           categoryName: categories.name,
           note: ingredients.note,
           inStock: ingredients.inStock,
+          abv: ingredients.abv,
+          volume: ingredients.volume,
+          tastingNotes: ingredients.tastingNotes,
+          notes: ingredients.notes,
+          productPhoto: ingredients.productPhoto,
         })
         .from(ingredients)
         .innerJoin(categories, eq(ingredients.categoryId, categories.id))
@@ -143,6 +158,11 @@ export const ingredientsRoutes: FastifyPluginAsync<IngredientsRoutesOptions> = a
             ...(patch.name !== undefined && { name: patch.name }),
             ...(patch.categoryId !== undefined && { categoryId: patch.categoryId }),
             ...(patch.note !== undefined && { note: patch.note }),
+            ...(patch.abv !== undefined && { abv: patch.abv }),
+            ...(patch.volume !== undefined && { volume: patch.volume }),
+            ...(patch.tastingNotes !== undefined && { tastingNotes: patch.tastingNotes }),
+            ...(patch.notes !== undefined && { notes: patch.notes }),
+            ...(patch.productPhoto !== undefined && { productPhoto: patch.productPhoto }),
           })
           .where(eq(ingredients.id, id))
           .run()
@@ -163,6 +183,11 @@ export const ingredientsRoutes: FastifyPluginAsync<IngredientsRoutesOptions> = a
           categoryName: categories.name,
           note: ingredients.note,
           inStock: ingredients.inStock,
+          abv: ingredients.abv,
+          volume: ingredients.volume,
+          tastingNotes: ingredients.tastingNotes,
+          notes: ingredients.notes,
+          productPhoto: ingredients.productPhoto,
         })
         .from(ingredients)
         .innerJoin(categories, eq(ingredients.categoryId, categories.id))
@@ -215,6 +240,11 @@ export const ingredientsRoutes: FastifyPluginAsync<IngredientsRoutesOptions> = a
           categoryName: categories.name,
           note: ingredients.note,
           inStock: ingredients.inStock,
+          abv: ingredients.abv,
+          volume: ingredients.volume,
+          tastingNotes: ingredients.tastingNotes,
+          notes: ingredients.notes,
+          productPhoto: ingredients.productPhoto,
         })
         .from(ingredients)
         .innerJoin(categories, eq(ingredients.categoryId, categories.id))
