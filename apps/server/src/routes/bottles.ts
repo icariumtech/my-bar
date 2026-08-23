@@ -8,33 +8,29 @@ import {
   recognizeBottleInput,
   recognizeBottleOutput,
   type BottleRecognitionExtraction,
+  type WebVerifiedFields,
 } from '@my-bar/shared'
 import { db as defaultDb } from '../db/client.js'
 import { categories } from '../db/schema.js'
 import { getAnthropicClient } from '../anthropic.js'
+import { fetchAndProcessProductPhoto } from '../utils/imageProcessing.js'
 
-// Narrow interface covering only the shape this route actually calls —
-// lets tests inject a vi.fn()-backed stub without ever instantiating the
-// real Anthropic SDK class (never call getAnthropicClient() in tests).
+// Narrow interface covering only the shape this route actually calls — lets
+// tests inject a vi.fn()-backed stub without ever instantiating the real
+// Anthropic SDK class (never call getAnthropicClient() in tests).
+//
+// D-02: messages.create() replaces messages.parse() entirely this phase —
+// parse() does not accept a `tools` parameter, so every recognition call
+// (scan or future backfill) now goes through create(), which returns raw
+// content blocks (tool use/results) alongside the same parsed_output field.
 export interface AnthropicVisionClient {
   messages: {
-    parse(params: unknown): Promise<{
+    create(params: unknown): Promise<{
       stop_reason: string | null
+      content: Array<{ type: string; [key: string]: unknown }>
       parsed_output: BottleRecognitionExtraction | null
     }>
   }
-}
-
-interface BottlesRoutesOptions extends FastifyPluginOptions {
-  // Injection point for tests (src/routes/bottles.test.ts), same pattern as
-  // ingredients.ts/categories.ts — defaults to the real db in normal server
-  // boot.
-  db?: typeof defaultDb
-  // Injection point for tests — defaults to the real lazily-resolved
-  // Anthropic client. Never resolved at plugin-registration time (only
-  // inside the request handler below), so importing/registering this
-  // plugin never requires ANTHROPIC_API_KEY to be set.
-  anthropicClient?: AnthropicVisionClient
 }
 
 // D-09: exact, case-insensitive category matching (not substring) — mirrors
@@ -100,19 +96,19 @@ export function resolveCategoryId(
 }
 
 // Builds the note field from the parts Claude extracted beyond name/category
-// (volume/ABV/notes), in a fixed order, joined and bounded to match
+// (volume/ABV/tastingNotes), in a fixed order, joined and bounded to match
 // ingredientInput's existing note.max(200) so a later POST /api/ingredients
 // save (from the prefilled add-ingredient form) can never fail validation.
 export function formatNote({
   volume,
   abv,
-  notes,
+  tastingNotes,
 }: {
   volume?: string
   abv?: string
-  notes?: string
+  tastingNotes?: string
 }): string {
-  const parts = [volume, abv, notes].filter(
+  const parts = [volume, abv, tastingNotes].filter(
     (part): part is string => typeof part === 'string' && part.length > 0,
   )
   return parts.join(' • ').slice(0, 200)
@@ -149,26 +145,217 @@ const CATEGORY_EXAMPLES = [
 // auto-creating a bloat row (D-10). This prompt asks for medium-granularity,
 // common-style category names only, and offers existing category names back
 // to Claude so an exact-fit bottle reuses the existing name verbatim.
+//
+// D-02: also instructs Claude to use the web_search tool when the label is
+// ambiguous, to verify against official product info, fetch a product photo
+// URL, and populate webVerified/productPhotoUrl only when it actually
+// searches and finds something useful — this makes the structured-output
+// schema the single source of the reconciliation data (never hand-parsed
+// raw web_search_tool_result snippets, 08-RESEARCH.md's "Don't Hand-Roll").
 export function buildExtractionPrompt(existingCategoryNames: string[]): string {
   const base =
     'Identify the brand/product name, the volume/size, the ABV, and any visible tasting notes from the bottle label in this photo. Self-report a confidence score from 0.0 to 1.0, using a lower score when the label is blurry, partially obscured, or ambiguous.\n\n' +
     'Also identify a free-text liquor category. Use a common spirit/style name at medium granularity — the way a home bar owner would casually describe the bottle, not its full legal/regulatory label designation. Omit legal or regulatory qualifiers from the category name itself (e.g. no "Straight", "Bonded", "Kentucky", proof/ABV callouts, or regional/appellation terms) — for example, use "Bourbon" rather than "Kentucky Straight Bourbon Whiskey" or "100 Proof Bonded Bourbon". ' +
     `Illustrative (non-exhaustive, non-exclusive) examples of this granularity: ${CATEGORY_EXAMPLES}. Use your judgment for a style not listed here rather than forcing it into this list.`
 
+  const webSearchGuidance =
+    ' If the product name or ABV seems ambiguous or the label quality is low, use the web search tool to verify against official product information and fetch a product photo URL. ' +
+    'When you do search and confirm details, populate the "webVerified" object with whatever fields you can confirm (name, category, abv, volume, tastingNotes) and set "productPhotoUrl" if you find one. ' +
+    'Leave "webVerified" entirely absent when you do not search, or when the search finds nothing useful.'
+
   if (existingCategoryNames.length === 0) {
-    return base
+    return base + webSearchGuidance
   }
 
   return (
     base +
-    ` Existing categories already in use: ${existingCategoryNames.join(', ')}. If the bottle genuinely fits one of these exactly, reuse that exact name verbatim rather than inventing a new, more specific name.`
+    ` Existing categories already in use: ${existingCategoryNames.join(', ')}. If the bottle genuinely fits one of these exactly, reuse that exact name verbatim rather than inventing a new, more specific name.` +
+    webSearchGuidance
   )
 }
 
-// POST /api/bottles/recognize — the server-side Claude Vision recognition
-// endpoint (BOTTLE-02, T-06-02/T-06-03). This is the tracer slice for
-// Phase 6: proves the Claude Vision + Zod structured-extraction pattern
-// end-to-end before any frontend UI depends on its response shape.
+// D-03: distinguishes "search ran, found nothing" (empty content array) from
+// "search errored" (error_code present) from "search never happened" (no
+// tool blocks at all) — these are three distinct, deliberately-handled
+// states, never collapsed into a single boolean.
+export function parseWebSearchToolBlocks(content: Array<{ type: string; [key: string]: unknown }>): {
+  webSearchPerformed: boolean
+  webSearchError: string | undefined
+  webResultsFound: boolean
+} {
+  let webSearchPerformed = false
+  let webSearchError: string | undefined
+  let webResultsFound = false
+
+  for (const block of content) {
+    if (block.type === 'server_tool_use' && block.name === 'web_search') {
+      webSearchPerformed = true
+    } else if (block.type === 'web_search_tool_result') {
+      const resultContent = block.content
+      if (Array.isArray(resultContent)) {
+        if (resultContent.length > 0) {
+          webResultsFound = true
+        }
+      } else if (
+        resultContent &&
+        typeof resultContent === 'object' &&
+        'error_code' in resultContent
+      ) {
+        webSearchError = String((resultContent as { error_code: unknown }).error_code)
+      }
+    }
+  }
+
+  return { webSearchPerformed, webSearchError, webResultsFound }
+}
+
+// AI-SPEC.md Critical Failure Mode #4: confidence must rise when web
+// verification agrees with the label read, and fall when it disagrees —
+// never the reverse. Comparison is case-insensitive and trimmed so
+// formatting differences (extra whitespace, casing) don't register as a
+// disagreement.
+export function adjustConfidenceForWebVerification(
+  baseConfidence: number,
+  webVerified: WebVerifiedFields | undefined,
+  label: { name?: string; category?: string; abv?: string; volume?: string; tastingNotes?: string },
+): number {
+  if (webVerified === undefined) {
+    return baseConfidence
+  }
+
+  const fieldKeys = ['name', 'category', 'abv', 'volume', 'tastingNotes'] as const
+  let anyChecked = false
+  let allAgree = true
+
+  for (const key of fieldKeys) {
+    const webValue = webVerified[key]
+    if (webValue === undefined) continue
+    const labelValue = label[key]
+    anyChecked = true
+    const normalizedWeb = webValue.trim().toLowerCase()
+    const normalizedLabel = (labelValue ?? '').trim().toLowerCase()
+    if (normalizedWeb !== normalizedLabel) {
+      allAgree = false
+    }
+  }
+
+  if (!anyChecked) {
+    return baseConfidence
+  }
+
+  return allAgree ? Math.min(1, baseConfidence * 1.1) : Math.max(0, baseConfidence / 1.1)
+}
+
+// D-02: the tracer function proving Claude Vision + web_search + structured
+// output can run in ONE call and reconcile cleanly. Builds the prompt,
+// calls messages.create() (never parse() — see AnthropicVisionClient above),
+// parses tool blocks, adjusts confidence, and — best-effort, D-03 — fetches
+// a product photo when one was found. A photo-fetch failure is caught here
+// and logged, never allowed to fail the whole extraction.
+export async function extractBottleViaVisionAndWeb(
+  client: AnthropicVisionClient,
+  photoBase64: string,
+  existingCategoryNames: string[],
+  logger?: { warn: (obj: unknown, msg?: string) => void },
+): Promise<{
+  extracted: BottleRecognitionExtraction
+  adjustedConfidence: number
+  webSearchPerformed: boolean
+  webSearchError: string | undefined
+  webResultsFound: boolean
+  productPhotoBuffer: Buffer | undefined
+}> {
+  const prompt = buildExtractionPrompt(existingCategoryNames)
+
+  const response = await client.messages.create({
+    model: 'claude-sonnet-5',
+    max_tokens: 2048,
+    output_config: {
+      effort: 'low',
+      format: zodOutputFormat(bottleRecognitionExtraction),
+    },
+    tools: [{ type: 'web_search_20250305', name: 'web_search', max_uses: 2 }],
+    messages: [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: 'image/jpeg',
+              data: photoBase64,
+            },
+          },
+          { type: 'text', text: prompt },
+        ],
+      },
+    ],
+  })
+
+  // T-06-03 (unchanged): any refusal or missing parse is handled uniformly
+  // by the route handler's catch block — never a distinct, more-detailed
+  // error path.
+  if (response.stop_reason === 'refusal' || response.parsed_output === null) {
+    throw new Error('vision_recognition_failed')
+  }
+
+  const extracted = response.parsed_output
+  const { webSearchPerformed, webSearchError, webResultsFound } = parseWebSearchToolBlocks(
+    response.content,
+  )
+
+  const adjustedConfidence = adjustConfidenceForWebVerification(
+    extracted.confidence,
+    extracted.webVerified,
+    {
+      name: extracted.name,
+      category: extracted.category,
+      abv: extracted.abv,
+      volume: extracted.volume,
+      tastingNotes: extracted.tastingNotes,
+    },
+  )
+
+  let productPhotoBuffer: Buffer | undefined
+  if (extracted.productPhotoUrl && !webSearchError) {
+    try {
+      productPhotoBuffer = await fetchAndProcessProductPhoto(extracted.productPhotoUrl)
+    } catch (err) {
+      // D-03: a photo-fetch failure never blocks the extraction result —
+      // log and continue without a photo.
+      logger?.warn({ err }, 'Failed to fetch/process product photo, continuing without one')
+      productPhotoBuffer = undefined
+    }
+  }
+
+  return {
+    extracted,
+    adjustedConfidence,
+    webSearchPerformed,
+    webSearchError,
+    webResultsFound,
+    productPhotoBuffer,
+  }
+}
+
+interface BottlesRoutesOptions extends FastifyPluginOptions {
+  // Injection point for tests (src/routes/bottles.test.ts), same pattern as
+  // ingredients.ts/categories.ts — defaults to the real db in normal server
+  // boot.
+  db?: typeof defaultDb
+  // Injection point for tests — defaults to the real lazily-resolved
+  // Anthropic client. Never resolved at plugin-registration time (only
+  // inside the request handler below), so importing/registering this
+  // plugin never requires ANTHROPIC_API_KEY to be set.
+  anthropicClient?: AnthropicVisionClient
+}
+
+// POST /api/bottles/recognize — the server-side Claude Vision + web-search
+// recognition endpoint (BOTTLE-02, D-02, T-06-02/T-06-03/T-08-01..05). This
+// is the tracer slice for Phase 8: proves the Vision + web_search +
+// structured-extraction-and-reconciliation pattern end-to-end before any
+// frontend UI depends on its response shape.
 export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (app, opts) => {
   const db = opts.db ?? defaultDb
 
@@ -178,11 +365,6 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
       // T-06-01: bodyLimit rejects an oversized base64 body with 413 before
       // Zod validation or any Claude Vision call ever runs. The
       // recognizeBottleInput .max(8_000_000) bound is defense-in-depth.
-      // Quick task 260823-flt: apps/barback/src/utils/imageConversion.ts's
-      // convertAndRotatePhoto always resizes/recompresses photos client-side
-      // (bounded to MAX_PHOTO_DIMENSION_PX, JPEG quality 0.8) before upload,
-      // so this bodyLimit 413 is now a defense-in-depth backstop rather than
-      // the primary rejection path for oversized freshly-captured camera photos.
       bodyLimit: 5_242_880,
       schema: {
         body: recognizeBottleInput,
@@ -194,9 +376,19 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
       },
     },
     async (request, reply) => {
+      const startedAt = Date.now()
       // Resolved lazily, first line of the handler — never at plugin
       // registration time (D-40).
-      const anthropicClient = opts.anthropicClient ?? getAnthropicClient()
+      // Cast to the narrow AnthropicVisionClient interface (see its comment
+      // above): passing the real `Anthropic` SDK instance through
+      // extractBottleViaVisionAndWeb's typed parameter triggers a full
+      // structural check against the SDK's generic, overloaded create()
+      // signature, which TS cannot statically reconcile with this file's
+      // deliberately narrow, test-injectable shape. The real client
+      // genuinely does return `parsed_output` at runtime when `output_config`
+      // is set (08-AI-SPEC.md Section 3) — this narrows the type, it does
+      // not change behavior.
+      const anthropicClient = (opts.anthropicClient ?? getAnthropicClient()) as AnthropicVisionClient
 
       try {
         // Quick task 260821-w92 (updated by 260822-hf4): the ONLY category
@@ -204,67 +396,74 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
         // Claude can reuse an exact-fit existing category name verbatim
         // instead of inventing a more-specific one, AND is reused below by
         // findCategoryMatch for the response's categoryId/
-        // suggestedCategoryName resolution. resolveCategoryId's own
-        // internal select is no longer reached from this route at all.
+        // suggestedCategoryName resolution.
         const existingCategories = db.select().from(categories).all()
         const existingCategoryNames = existingCategories.map((c) => c.name)
 
-        const extraction = await anthropicClient.messages.parse({
-          model: 'claude-sonnet-5',
-          max_tokens: 1024,
-          output_config: {
-            effort: 'low',
-            format: zodOutputFormat(bottleRecognitionExtraction),
-          },
-          messages: [
-            {
-              role: 'user',
-              content: [
-                {
-                  type: 'image',
-                  source: {
-                    type: 'base64',
-                    media_type: 'image/jpeg',
-                    data: request.body.photo,
-                  },
-                },
-                { type: 'text', text: buildExtractionPrompt(existingCategoryNames) },
-              ],
-            },
-          ],
-        })
-
-        // T-06-03: any refusal or missing parse is handled uniformly by the
-        // catch block below — never a distinct, more-detailed error path.
-        if (extraction.stop_reason === 'refusal' || extraction.parsed_output === null) {
-          throw new Error('vision_recognition_failed')
-        }
-
-        const parsed = extraction.parsed_output
+        const {
+          extracted,
+          adjustedConfidence,
+          webSearchPerformed,
+          webSearchError,
+          webResultsFound,
+          productPhotoBuffer,
+        } = await extractBottleViaVisionAndWeb(
+          anthropicClient,
+          request.body.photo,
+          existingCategoryNames,
+          app.log,
+        )
 
         // D-09 (unchanged): category matching still runs server-side and
         // mirrors CategoryPicker's client-side semantics. D-10 (revised by
         // quick task 260822-hf4): an unmatched guess is no longer
         // auto-created — the sanitized guess is surfaced via
         // suggestedCategoryName for owner confirmation in CategoryPicker
-        // instead of a silent write. No category row is ever written by
-        // this route anymore, so there is nothing to invalidate via
-        // inventory:changed.
-        const match = findCategoryMatch(parsed.category, existingCategories)
+        // instead of a silent write.
+        const match = findCategoryMatch(extracted.category, existingCategories)
         const categoryId = match ? match.id : null
-        const suggestedCategoryName = match ? match.name : sanitizeCategoryName(parsed.category)
+        const suggestedCategoryName = match ? match.name : sanitizeCategoryName(extracted.category)
+
+        // 08-AI-SPEC.md Section 7: one structured log event per recognition
+        // call, queryable via `docker compose logs` + jq — no second
+        // tracing service.
+        app.log.info(
+          {
+            event: 'bottle_recognition',
+            webSearchPerformed,
+            webSearchError: webSearchError ?? null,
+            confidence: adjustedConfidence,
+            categoryMatched: categoryId !== null,
+            latencyMs: Date.now() - startedAt,
+          },
+          'bottle recognition completed',
+        )
 
         return reply.status(200).send({
-          name: parsed.name.trim().slice(0, 200),
+          name: extracted.name.trim().slice(0, 200),
           categoryId,
           suggestedCategoryName,
-          note: formatNote({ volume: parsed.volume, abv: parsed.abv, notes: parsed.notes }),
-          confidence: parsed.confidence,
+          note: formatNote({
+            volume: extracted.volume,
+            abv: extracted.abv,
+            tastingNotes: extracted.tastingNotes,
+          }),
+          abv: extracted.abv,
+          volume: extracted.volume,
+          tastingNotes: extracted.tastingNotes,
+          webVerified: extracted.webVerified,
+          confidence: adjustedConfidence,
+          webSearchPerformed,
+          webSearchError,
+          webResultsFound,
+          productPhoto: productPhotoBuffer?.toString('base64'),
         })
       } catch (err) {
         // T-06-03: never include the underlying SDK error message/stack in
         // the response body — mirrors T-01-11's precedent in
-        // ingredients.ts/categories.ts.
+        // ingredients.ts/categories.ts. T-08-03: webSearchError only ever
+        // carries the SDK's own short error_code enum value (handled above,
+        // not here), never a raw exception message/stack.
         app.log.error(err)
         return reply.status(500).send({ error: 'Vision recognition failed' })
       }

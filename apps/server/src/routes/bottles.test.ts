@@ -13,6 +13,19 @@ import {
 } from './bottles.js'
 import type { AnthropicVisionClient } from './bottles.js'
 
+// bottlesRoutes (imported statically above) transitively imports
+// imageProcessing.ts, which imports the real 'sharp' at module load time —
+// a per-test vi.doMock() would be too late for that already-resolved static
+// import chain, so this hoisted vi.mock() is required instead. Only the
+// "includes a base64 productPhoto" test below actually exercises this path.
+vi.mock('sharp', () => ({
+  default: vi.fn(() => ({
+    blur: vi.fn().mockReturnThis(),
+    jpeg: vi.fn().mockReturnThis(),
+    toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
+  })),
+}))
+
 describe('POST /api/bottles/recognize', () => {
   let testDb: ReturnType<typeof createTestDb>
 
@@ -374,13 +387,6 @@ describe('POST /api/bottles/recognize', () => {
       headers: { get: () => null },
       arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
     }) as unknown as typeof fetch
-    vi.doMock('sharp', () => ({
-      default: vi.fn(() => ({
-        blur: vi.fn().mockReturnThis(),
-        jpeg: vi.fn().mockReturnThis(),
-        toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
-      })),
-    }))
 
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
@@ -404,8 +410,6 @@ describe('POST /api/bottles/recognize', () => {
     const body = res.json()
     expect(typeof body.productPhoto).toBe('string')
     expect(body.productPhoto.length).toBeGreaterThan(0)
-
-    vi.doUnmock('sharp')
   })
 
   // D-03: a photo-fetch failure must never block the extraction result —
