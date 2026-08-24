@@ -4,6 +4,43 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Ingredient, RecognizeBottleOutput } from '@my-bar/shared'
 import { AddEditIngredientView } from './AddEditIngredientView.js'
 
+// jsdom has no Worker global; heic2any's module top-level references it at
+// import time (not just call time), so the import itself throws unless
+// mocked here — matches IngredientsTab.test.tsx/imageConversion.test.ts's
+// same mock-at-the-module-boundary approach. The retake-photo tests below
+// use a plain JPEG File, so convertAndRotatePhoto's HEIC branch is never
+// actually exercised.
+vi.mock('heic2any', () => ({
+  default: vi.fn(),
+}))
+
+// convertAndRotatePhoto unconditionally enters the canvas resize/rotate
+// pass. jsdom has no real canvas/Image decoder, so without these stubs
+// `new Image()` never fires onload for a data: URI and the promise hangs
+// forever — matches IngredientsTab.test.tsx's same browser-API-boundary
+// mocking approach.
+function stubCanvasAndImage() {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((cb: BlobCallback) =>
+    cb(new Blob(['fake-resized'], { type: 'image/jpeg' })),
+  )
+
+  class MockImage {
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    naturalWidth = 100
+    naturalHeight = 200
+    set src(_value: string) {
+      this.onload?.()
+    }
+  }
+  vi.stubGlobal('Image', MockImage as unknown as typeof Image)
+}
+
 const FIXTURE_CATEGORY = { id: '11111111-1111-1111-1111-111111111111', name: 'Rum' }
 
 const FIXTURE_INGREDIENT_RESPONSE: Ingredient = {
@@ -85,6 +122,13 @@ function stubFetch() {
     if (url === `/api/ingredients/${FIXTURE_INGREDIENT_WITH_PHOTO.id}` && method === 'DELETE') {
       return Promise.resolve({ ok: true, status: 204 } as Response)
     }
+    if (url === '/api/bottles/process-photo' && method === 'POST') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ productPhoto: 'cmV0YWtlbi1waG90bw==' }),
+      } as Response)
+    }
 
     return Promise.reject(new Error(`Unhandled fetch in test: ${method} ${url}`))
   })
@@ -119,6 +163,7 @@ function renderView(props: {
 describe('AddEditIngredientView', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+    vi.restoreAllMocks()
   })
 
   it('renders no role="dialog" element and does render a "← Back" button (D-26: not Modal-wrapped)', () => {
@@ -513,6 +558,54 @@ describe('AddEditIngredientView', () => {
     expect(patchCall).toBeDefined()
     const body = JSON.parse((patchCall?.[1] as RequestInit).body as string)
     expect(body.productPhoto).toBe('ZXhpc3RpbmctcGhvdG8=')
+  })
+
+  // Owner-requested: tapping the photo in edit mode retakes it, processed
+  // server-side the same way a fresh scan's photo is (AI-cropped/resized).
+  it('retaking the photo in edit mode uploads it, processes it, and updates the preview + form field', async () => {
+    stubCanvasAndImage()
+    const fetchMock = stubFetch()
+    renderView({ ingredient: FIXTURE_INGREDIENT_WITH_PHOTO, onBack: vi.fn() })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retake photo' }))
+    const fileInput = document.querySelector('input[type="file"][capture]') as HTMLInputElement
+    fireEvent.change(fileInput, {
+      target: { files: [new File(['fake-bytes'], 'bottle.jpg', { type: 'image/jpeg' })] },
+    })
+
+    await waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/bottles/process-photo',
+        expect.objectContaining({ method: 'POST' }),
+      ),
+    )
+
+    const img = (await screen.findByAltText('Product photo')) as HTMLImageElement
+    await waitFor(() => expect(img.src).toContain('data:image/jpeg;base64,cmV0YWtlbi1waG90bw=='))
+
+    // Save should now submit the newly retaken photo, not the old one.
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+    await waitFor(() => {
+      const patchCall = fetchMock.mock.calls.find(
+        ([url, init]) =>
+          url === `/api/ingredients/${FIXTURE_INGREDIENT_WITH_PHOTO.id}` &&
+          (init as RequestInit | undefined)?.method === 'PATCH',
+      )
+      expect(patchCall).toBeDefined()
+      const body = JSON.parse((patchCall?.[1] as RequestInit).body as string)
+      expect(body.productPhoto).toBe('cmV0YWtlbi1waG90bw==')
+    })
+  })
+
+  it('does not render a photo as clickable/retakeable in add (create) mode', () => {
+    stubFetch()
+    renderView({
+      onBack: vi.fn(),
+      prefilled: { name: 'Woodford', categoryId: FIXTURE_CATEGORY.id },
+      webLookupResult: { ...BASE_WEB_LOOKUP_RESULT, productPhoto: 'ZmFrZS1waG90bw==' },
+    })
+
+    expect(screen.queryByRole('button', { name: 'Retake photo' })).not.toBeInTheDocument()
   })
 
   it('does not render a Delete button in add (create) mode', () => {

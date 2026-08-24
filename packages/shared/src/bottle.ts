@@ -9,9 +9,11 @@ import { z } from 'zod'
 // Phase 8: `notes` renamed to `tastingNotes` (internal Claude-output field,
 // never exposed to the frontend under its old name — safe to rename; every
 // bottles.ts reference to `.notes` on a parsed extraction is updated to
-// `.tastingNotes`). `webVerified`/`productPhotoUrl` are new, optional —
-// Claude populates them only when it actually searches and finds something
-// (D-02/D-03).
+// `.tastingNotes`). `webVerified` is new, optional — Claude populates it
+// only when it actually searches and finds something (D-02/D-03). The
+// product photo is no longer a Claude-discovered URL — it's always the
+// owner's own captured photo, processed server-side (see
+// bottles.ts's detectProductPhotoBoundingBox/imageProcessing.ts).
 export const webVerifiedFields = z.object({
   name: z.string().optional(),
   category: z.string().optional(),
@@ -29,7 +31,6 @@ export const bottleRecognitionExtraction = z.object({
   tastingNotes: z.string().optional(),
   confidence: z.number().min(0).max(1),
   webVerified: webVerifiedFields.optional(),
-  productPhotoUrl: z.string().optional(),
 })
 export type BottleRecognitionExtraction = z.infer<typeof bottleRecognitionExtraction>
 
@@ -42,6 +43,22 @@ export const recognizeBottleInput = z.object({
   photo: z.string().min(1).max(8_000_000),
 })
 export type RecognizeBottleInput = z.infer<typeof recognizeBottleInput>
+
+// POST /api/bottles/process-photo's request/response contract — lets the
+// owner retake an existing ingredient's photo from edit mode and get back
+// the same AI-cropped, resized, black-padded treatment a fresh scan's photo
+// gets, without going through the full vision-recognition (name/category/
+// ABV extraction) flow. Same base64-JSON transport and size bound as
+// recognizeBottleInput (D-11) since it's the same "raw camera photo in" shape.
+export const processProductPhotoInput = z.object({
+  photo: z.string().min(1).max(8_000_000),
+})
+export type ProcessProductPhotoInput = z.infer<typeof processProductPhotoInput>
+
+export const processProductPhotoOutput = z.object({
+  productPhoto: z.string(),
+})
+export type ProcessProductPhotoOutput = z.infer<typeof processProductPhotoOutput>
 
 // The response shape Plan 06-02/06-03's useRecognizeBottle hook consumes
 // verbatim to prefill the add-ingredient form. Revised contract (quick task
@@ -91,7 +108,6 @@ export const LOW_CONFIDENCE_THRESHOLD = 0.6
 // identical whether triggered by a fresh scan or a backfill pass.
 export const webOnlyVerificationExtraction = z.object({
   webVerified: webVerifiedFields.optional(),
-  productPhotoUrl: z.string().optional(),
 })
 export type WebOnlyVerificationExtraction = z.infer<typeof webOnlyVerificationExtraction>
 

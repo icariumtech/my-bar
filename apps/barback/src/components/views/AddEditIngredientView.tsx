@@ -1,8 +1,10 @@
-import { useEffect } from 'react'
-import { Alert, Button, Form, Input, Modal, Tag, Typography } from 'antd'
-import { DeleteOutlined } from '@ant-design/icons'
+import { useEffect, useRef, useState } from 'react'
+import { Alert, Button, Form, Input, Modal, Spin, Tag, Typography } from 'antd'
+import { CameraOutlined, DeleteOutlined } from '@ant-design/icons'
 import type { Ingredient, IngredientInput, RecognizeBottleOutput } from '@my-bar/shared'
 import { useCreateIngredient, useDeleteIngredient, useUpdateIngredient } from '../../api/useIngredients.js'
+import { useProcessProductPhoto } from '../../api/useProcessProductPhoto.js'
+import { convertAndRotatePhoto } from '../../utils/imageConversion.js'
 import { CategoryPicker } from '../pickers/CategoryPicker.js'
 import { FullScreenHeader } from '../FullScreenHeader.js'
 import { ReconciliationField, deriveVerificationBadgeLabel } from '../ReconciliationField.js'
@@ -81,6 +83,14 @@ export function AddEditIngredientView({
   const createIngredient = useCreateIngredient()
   const updateIngredient = useUpdateIngredient()
   const deleteIngredient = useDeleteIngredient()
+  const processProductPhoto = useProcessProductPhoto()
+
+  // Owner-requested: retaking the photo from edit mode. Tracked separately
+  // from the form's `productPhoto` field (which it also updates, so Save
+  // persists it) purely so the <img> preview below re-renders immediately
+  // without needing a Form.useWatch subscription for every other field.
+  const [retakenPhoto, setRetakenPhoto] = useState<string>()
+  const retakePhotoInputRef = useRef<HTMLInputElement>(null)
 
   const isEditing = ingredient !== undefined
   const saving = isEditing ? updateIngredient.isPending : createIngredient.isPending
@@ -129,6 +139,22 @@ export function AddEditIngredientView({
       onBack()
     } catch {
       // Keep the owner's typed values on failure — do not reset the form.
+    }
+  }
+
+  async function handleRetakePhoto(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+
+    try {
+      const base64 = await convertAndRotatePhoto(file)
+      const result = await processProductPhoto.mutateAsync(base64)
+      setRetakenPhoto(result.productPhoto)
+      form.setFieldValue('productPhoto', result.productPhoto)
+    } catch {
+      // Keep whatever photo was already showing — never blocks the rest of
+      // the form (mirrors this file's other best-effort AI paths).
     }
   }
 
@@ -296,19 +322,81 @@ export function AddEditIngredientView({
           {/* Bug fix: previously only rendered for a fresh scan's
               webLookupResult.productPhoto — an already-saved ingredient's
               own stored photo (edit mode, no fresh scan) never showed at
-              all. webLookupResult's photo takes priority when both are
-              present (a rescan in progress), since it's the newer value. */}
-          {(webLookupResult?.productPhoto ?? ingredient?.productPhoto) && (
-            <img
-              src={`data:image/jpeg;base64,${webLookupResult?.productPhoto ?? ingredient?.productPhoto}`}
-              alt="Product photo"
-              style={{
-                maxHeight: 200,
-                maxWidth: '100%',
-                display: 'block',
-                marginBottom: 16,
-                borderRadius: 8,
-              }}
+              all. Precedence (newest first): a photo just retaken here,
+              then a fresh scan's photo, then the ingredient's stored one.
+              Owner-requested: in edit mode, tapping the photo retakes it —
+              same AI-crop/resize/pad treatment as a fresh scan, via
+              /bottles/process-photo. */}
+          {(() => {
+            const currentPhoto = retakenPhoto ?? webLookupResult?.productPhoto ?? ingredient?.productPhoto
+            if (!currentPhoto) return null
+            return (
+              <div
+                role={isEditing ? 'button' : undefined}
+                aria-label={isEditing ? 'Retake photo' : undefined}
+                tabIndex={isEditing ? 0 : undefined}
+                onClick={isEditing ? () => retakePhotoInputRef.current?.click() : undefined}
+                onKeyDown={
+                  isEditing
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          retakePhotoInputRef.current?.click()
+                        }
+                      }
+                    : undefined
+                }
+                style={{
+                  position: 'relative',
+                  display: 'inline-block',
+                  marginBottom: 16,
+                  cursor: isEditing ? 'pointer' : undefined,
+                }}
+              >
+                <img
+                  src={`data:image/jpeg;base64,${currentPhoto}`}
+                  alt="Product photo"
+                  style={{
+                    maxHeight: 200,
+                    maxWidth: '100%',
+                    display: 'block',
+                    borderRadius: 8,
+                    opacity: processProductPhoto.isPending ? 0.5 : 1,
+                  }}
+                />
+                {isEditing && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      bottom: 8,
+                      right: 8,
+                      background: 'rgba(0, 0, 0, 0.6)',
+                      borderRadius: '50%',
+                      width: 32,
+                      height: 32,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    {processProductPhoto.isPending ? (
+                      <Spin size="small" />
+                    ) : (
+                      <CameraOutlined style={{ color: 'white', fontSize: 16 }} />
+                    )}
+                  </div>
+                )}
+              </div>
+            )
+          })()}
+          {isEditing && (
+            <input
+              ref={retakePhotoInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              style={{ display: 'none' }}
+              onChange={handleRetakePhoto}
             />
           )}
 

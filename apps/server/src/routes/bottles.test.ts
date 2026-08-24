@@ -18,24 +18,16 @@ import type { AnthropicVisionClient } from './bottles.js'
 // bottlesRoutes (imported statically above) transitively imports
 // imageProcessing.ts, which imports the real 'sharp' at module load time —
 // a per-test vi.doMock() would be too late for that already-resolved static
-// import chain, so this hoisted vi.mock() is required instead. Only the
-// "includes a base64 productPhoto" test below actually exercises this path.
+// import chain, so this hoisted vi.mock() is required instead. Every /recognize
+// call now processes the owner's own captured photo (no more web-fetched
+// photo URL), so this mock is exercised by every recognize test, not just
+// photo-specific ones.
 vi.mock('sharp', () => ({
   default: vi.fn(() => ({
     resize: vi.fn().mockReturnThis(),
     jpeg: vi.fn().mockReturnThis(),
     toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
   })),
-}))
-
-// CR-02: imageProcessing.ts now resolves the productPhotoUrl hostname via
-// `dns.lookup` before fetching (DNS-rebinding guard) — mocked here for the
-// same "hoisted, static-import-chain" reason as 'sharp' above, so these
-// tests stay deterministic and don't depend on real DNS/network access.
-vi.mock('node:dns', () => ({
-  promises: {
-    lookup: vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }]),
-  },
 }))
 
 describe('POST /api/bottles/recognize', () => {
@@ -290,7 +282,10 @@ describe('POST /api/bottles/recognize', () => {
     })
 
     expect(res.statusCode).toBe(200)
-    expect(create).toHaveBeenCalledTimes(1)
+    // Called twice: once for the extraction (checked here), once more for
+    // the owner's-photo crop-detection step (detectProductPhotoBoundingBox)
+    // that now always runs against the captured photo.
+    expect(create).toHaveBeenCalledTimes(2)
     const callArgs = create.mock.calls[0][0] as {
       messages: { content: { type: string; text?: string }[] }[]
     }
@@ -321,7 +316,9 @@ describe('POST /api/bottles/recognize', () => {
     })
 
     expect(res.statusCode).toBe(200)
-    expect(create).toHaveBeenCalledTimes(1)
+    // Called twice: extraction (checked here) + crop-detection on the
+    // owner's captured photo.
+    expect(create).toHaveBeenCalledTimes(2)
     const callArgs = create.mock.calls[0][0] as { tools: Array<{ type: string; max_uses: number }> }
     expect(callArgs.tools).toEqual([
       expect.objectContaining({ type: 'web_search_20250305', max_uses: 2 }),
@@ -428,27 +425,17 @@ describe('POST /api/bottles/recognize', () => {
     expect(body.webResultsFound).toBe(false)
   })
 
-  // D-05/D-06: a discovered productPhotoUrl is fetched, resized, and
-  // recompressed into a base64 string in the response.
-  it('includes a base64 productPhoto when the extraction includes a productPhotoUrl', async () => {
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      headers: { get: (name: string) => (name === 'Content-Type' ? 'image/jpeg' : null) },
-      arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
-    }) as unknown as typeof fetch
-
+  // Owner-requested pivot: the product photo is always the owner's own
+  // captured photo (AI-cropped, resized), never a web-search-discovered
+  // image — every successful extraction includes one.
+  it('includes a base64 productPhoto processed from the owner\'s own captured photo', async () => {
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
       content: [
         { type: 'web_search_tool_result', content: [{ url: 'https://example.com', title: 'x' }] },
         {
           type: 'text',
-          text: JSON.stringify({
-            name: 'Bacardi Superior',
-            category: 'Rum',
-            confidence: 0.9,
-            productPhotoUrl: 'https://example.com/bottle.jpg',
-          }),
+          text: JSON.stringify({ name: 'Bacardi Superior', category: 'Rum', confidence: 0.9 }),
         },
       ],
     })
@@ -466,22 +453,21 @@ describe('POST /api/bottles/recognize', () => {
     expect(body.productPhoto.length).toBeGreaterThan(0)
   })
 
-  // D-03: a photo-fetch failure must never block the extraction result —
-  // the response still returns 200 with everything except productPhoto.
-  it('still returns 200 with no productPhoto when the photo fetch fails', async () => {
-    global.fetch = vi.fn().mockRejectedValue(new Error('network unreachable')) as unknown as typeof fetch
+  // D-03: a photo-processing failure must never block the extraction
+  // result — the response still returns 200 with everything except
+  // productPhoto.
+  it('still returns 200 with no productPhoto when photo processing fails', async () => {
+    const sharpModule = await import('sharp')
+    vi.mocked(sharpModule.default).mockImplementationOnce(() => {
+      throw new Error('corrupt image')
+    })
 
     const create = vi.fn().mockResolvedValue({
       stop_reason: 'end_turn',
       content: [
         {
           type: 'text',
-          text: JSON.stringify({
-            name: 'Bacardi Superior',
-            category: 'Rum',
-            confidence: 0.9,
-            productPhotoUrl: 'https://example.com/bottle.jpg',
-          }),
+          text: JSON.stringify({ name: 'Bacardi Superior', category: 'Rum', confidence: 0.9 }),
         },
       ],
     })
@@ -497,6 +483,64 @@ describe('POST /api/bottles/recognize', () => {
     const body = res.json()
     expect(body.productPhoto).toBeUndefined()
     expect(body.name).toBe('Bacardi Superior')
+  })
+})
+
+// Owner-requested pivot: lets the owner retake an existing ingredient's
+// photo from edit mode and get back the same AI-cropped/resized/black-padded
+// treatment a fresh scan's photo gets, without a full vision-recognition
+// round trip.
+describe('POST /api/bottles/process-photo', () => {
+  function buildTestApp(anthropicClient: AnthropicVisionClient) {
+    const app = Fastify()
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(serializerCompiler)
+    app.register(bottlesRoutes, { prefix: '/api/bottles', anthropicClient })
+    return app
+  }
+
+  it('returns a processed base64 productPhoto for a valid photo', async () => {
+    const create = vi.fn().mockResolvedValue({ stop_reason: 'end_turn', content: [] })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bottles/process-photo',
+      payload: { photo: 'ZmFrZS1iYXNlNjQ=' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(typeof body.productPhoto).toBe('string')
+    expect(body.productPhoto.length).toBeGreaterThan(0)
+  })
+
+  it('returns 413 when the photo body exceeds the configured bodyLimit', async () => {
+    const app = buildTestApp({ messages: { create: vi.fn() } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bottles/process-photo',
+      payload: { photo: 'x'.repeat(6_000_000) },
+    })
+
+    expect(res.statusCode).toBe(413)
+  })
+
+  it('returns 500 (hard failure, not a silent degrade) when processing fails', async () => {
+    const sharpModule = await import('sharp')
+    vi.mocked(sharpModule.default).mockImplementationOnce(() => {
+      throw new Error('corrupt image')
+    })
+    const app = buildTestApp({ messages: { create: vi.fn() } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/bottles/process-photo',
+      payload: { photo: 'ZmFrZS1iYXNlNjQ=' },
+    })
+
+    expect(res.statusCode).toBe(500)
   })
 })
 
@@ -737,23 +781,21 @@ describe('buildExtractionPrompt', () => {
   // D-02: the prompt must actively encourage Claude to use the web_search
   // tool when the label is ambiguous, and to populate webVerified/
   // productPhotoUrl only when it actually finds something.
-  it('instructs Claude to use web search on ambiguous labels and to populate webVerified/productPhotoUrl', () => {
+  it('instructs Claude to use web search on ambiguous labels and to populate webVerified', () => {
     const prompt = buildExtractionPrompt([])
 
     expect(prompt.toLowerCase()).toContain('web search')
     expect(prompt).toContain('webVerified')
-    expect(prompt).toContain('productPhotoUrl')
   })
 
-  // Owner-requested follow-up: a source retailer page often has both a
-  // thumbnail and a full-resolution product shot — the prompt should steer
-  // Claude toward the latter, since the AI-crop step can only crop what
-  // it's given.
-  it('steers productPhotoUrl selection toward a full-resolution product image over a thumbnail/icon', () => {
+  // Owner-requested pivot: the product photo always comes from the owner's
+  // own captured photo now, never a web-search-discovered URL — the prompt
+  // must not ask Claude to find or judge a photo at all.
+  it('never mentions productPhotoUrl or asks Claude to find a product photo', () => {
     const prompt = buildExtractionPrompt([])
 
-    expect(prompt.toLowerCase()).toContain('full-resolution')
-    expect(prompt.toLowerCase()).toContain('thumbnail')
+    expect(prompt).not.toContain('productPhotoUrl')
+    expect(prompt.toLowerCase()).not.toContain('photo url')
   })
 })
 
@@ -765,14 +807,13 @@ describe('buildWebOnlyLookupPrompt', () => {
     expect(prompt).toContain('Amaro')
     expect(prompt.toLowerCase()).toContain('web search')
     expect(prompt).toContain('webVerified')
-    expect(prompt).toContain('productPhotoUrl')
   })
 
-  it('steers productPhotoUrl selection toward a full-resolution product image over a thumbnail/icon', () => {
+  it('never mentions productPhotoUrl or asks Claude to find a product photo', () => {
     const prompt = buildWebOnlyLookupPrompt('Averna', 'Amaro')
 
-    expect(prompt.toLowerCase()).toContain('full-resolution')
-    expect(prompt.toLowerCase()).toContain('thumbnail')
+    expect(prompt).not.toContain('productPhotoUrl')
+    expect(prompt.toLowerCase()).not.toContain('photo url')
   })
 })
 

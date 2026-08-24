@@ -8,6 +8,8 @@ import {
   backfillBottlesInput,
   backfillBottlesOutput,
   bottleRecognitionExtraction,
+  processProductPhotoInput,
+  processProductPhotoOutput,
   recognizeBottleInput,
   recognizeBottleOutput,
   webOnlyVerificationExtraction,
@@ -18,7 +20,7 @@ import {
 import { db as defaultDb } from '../db/client.js'
 import { categories, ingredients } from '../db/schema.js'
 import { getAnthropicClient } from '../anthropic.js'
-import { fetchAndProcessProductPhoto, type ProductPhotoBoundingBox } from '../utils/imageProcessing.js'
+import { processProductPhoto, type ProductPhotoBoundingBox } from '../utils/imageProcessing.js'
 
 // Narrow interface covering only the shape this route actually calls — lets
 // tests inject a vi.fn()-backed stub without ever instantiating the real
@@ -178,15 +180,15 @@ export function formatNote({
   return parts.join(' • ').slice(0, 200)
 }
 
-// Owner-requested crop step: a lightweight vision call on the raw fetched
-// photo, asking Claude for a tight bounding box around just the bottle so
-// imageProcessing.ts can crop to it before the final resize+pad. Best-effort
-// only — mirrors this file's existing D-03 degrade pattern: any failure
-// (refusal, parse failure, no box found, thrown error) returns undefined and
-// the caller falls through to the plain resize with no crop, never blocking
-// the photo entirely. Always re-encodes to JPEG first since the raw fetched
-// bytes could be any image format the source site served (PNG, WebP, ...),
-// and Claude's vision input requires a known, supported media type.
+// Owner-requested crop step: a lightweight vision call on the owner's own
+// captured photo, asking Claude for a tight bounding box around just the
+// bottle so imageProcessing.ts can crop to it before the final resize+pad.
+// Best-effort only — mirrors this file's existing D-03 degrade pattern: any
+// failure (refusal, parse failure, no box found, thrown error) returns
+// undefined and the caller falls through to the plain resize with no crop,
+// never blocking the photo entirely. Always re-encodes to JPEG first since
+// the input buffer could be any image format the client captured, and
+// Claude's vision input requires a known, supported media type.
 export async function detectProductPhotoBoundingBox(
   client: AnthropicVisionClient,
   imageBuffer: Buffer,
@@ -270,24 +272,15 @@ const CATEGORY_EXAMPLES = [
 // to Claude so an exact-fit bottle reuses the existing name verbatim.
 //
 // D-02: also instructs Claude to use the web_search tool when the label is
-// ambiguous, to verify against official product info, fetch a product photo
-// URL, and populate webVerified/productPhotoUrl only when it actually
-// searches and finds something useful — this makes the structured-output
-// schema the single source of the reconciliation data (never hand-parsed
-// raw web_search_tool_result snippets, 08-RESEARCH.md's "Don't Hand-Roll").
-// Owner-requested (post-08 follow-up): retailer product pages often surface
-// several image sizes for the same bottle (a small thumbnail/icon alongside
-// a full-resolution product shot) — the crop-detection step can only crop
-// what it's given, so a thumbnail source photo caps quality no matter how
-// well it crops. Steers Claude's own choice of productPhotoUrl toward the
-// larger, direct product-detail image rather than the first thumbnail it
-// finds. Shared by both the scan (buildExtractionPrompt) and backfill
-// (buildWebOnlyLookupPrompt) prompts, which both populate productPhotoUrl.
-const PRODUCT_PHOTO_URL_GUIDANCE =
-  'When choosing a productPhotoUrl, prefer a full-resolution, direct product photo showing the entire bottle ' +
-  '(from cap/closure to base) — favor a retailer\'s main product-detail image over a small thumbnail, icon, ' +
-  'search-result preview, or social-share image, even if that means picking a different source page.'
-
+// ambiguous, to verify against official product info, and populate
+// webVerified only when it actually searches and finds something useful —
+// this makes the structured-output schema the single source of the
+// reconciliation data (never hand-parsed raw web_search_tool_result
+// snippets, 08-RESEARCH.md's "Don't Hand-Roll"). Owner-requested pivot: web
+// search is text-verification only now — the product photo always comes
+// from the owner's own captured photo (AI-cropped, see
+// detectProductPhotoBoundingBox), never a web-search-discovered image, so
+// the prompt no longer asks Claude to find or judge a photo URL at all.
 export function buildExtractionPrompt(existingCategoryNames: string[]): string {
   const base =
     'Identify the brand/product name, the volume/size, the ABV, and any visible tasting notes from the bottle label in this photo. Self-report a confidence score from 0.0 to 1.0, using a lower score when the label is blurry, partially obscured, or ambiguous.\n\n' +
@@ -295,9 +288,8 @@ export function buildExtractionPrompt(existingCategoryNames: string[]): string {
     `Illustrative (non-exhaustive, non-exclusive) examples of this granularity: ${CATEGORY_EXAMPLES}. Use your judgment for a style not listed here rather than forcing it into this list.`
 
   const webSearchGuidance =
-    ' If the product name or ABV seems ambiguous or the label quality is low, use the web search tool to verify against official product information and fetch a product photo URL. ' +
-    'When you do search and confirm details, populate the "webVerified" object with whatever fields you can confirm (name, category, abv, volume, tastingNotes) and set "productPhotoUrl" if you find one. ' +
-    `${PRODUCT_PHOTO_URL_GUIDANCE} ` +
+    ' If the product name or ABV seems ambiguous or the label quality is low, use the web search tool to verify against official product information. ' +
+    'When you do search and confirm details, populate the "webVerified" object with whatever fields you can confirm (name, category, abv, volume, tastingNotes). ' +
     'Leave "webVerified" entirely absent when you do not search, or when the search finds nothing useful.'
 
   if (existingCategoryNames.length === 0) {
@@ -384,11 +376,14 @@ export function adjustConfidenceForWebVerification(
 }
 
 // D-02: the tracer function proving Claude Vision + web_search + structured
-// output can run in ONE call and reconcile cleanly. Builds the prompt,
-// calls messages.create() (never parse() — see AnthropicVisionClient above),
-// parses tool blocks, adjusts confidence, and — best-effort, D-03 — fetches
-// a product photo when one was found. A photo-fetch failure is caught here
-// and logged, never allowed to fail the whole extraction.
+// output can run in ONE call and reconcile cleanly. Builds the prompt, calls
+// messages.create() (never parse() — see AnthropicVisionClient above),
+// parses tool blocks, adjusts confidence, and — best-effort, D-03 —
+// AI-crops and processes the owner's own captured photo (photoBase64) into
+// the stored product photo. Owner-requested pivot: the product photo always
+// comes from the photo the owner just took, never a web-search-discovered
+// image — a processing failure is caught here and logged, never allowed to
+// fail the whole extraction.
 export async function extractBottleViaVisionAndWeb(
   client: AnthropicVisionClient,
   photoBase64: string,
@@ -460,17 +455,15 @@ export async function extractBottleViaVisionAndWeb(
   )
 
   let productPhotoBuffer: Buffer | undefined
-  if (extracted.productPhotoUrl && !webSearchError) {
-    try {
-      productPhotoBuffer = await fetchAndProcessProductPhoto(extracted.productPhotoUrl, {
-        detectBoundingBox: (buf) => detectProductPhotoBoundingBox(client, buf, logger),
-      })
-    } catch (err) {
-      // D-03: a photo-fetch failure never blocks the extraction result —
-      // log and continue without a photo.
-      logger?.warn({ err }, 'Failed to fetch/process product photo, continuing without one')
-      productPhotoBuffer = undefined
-    }
+  try {
+    productPhotoBuffer = await processProductPhoto(Buffer.from(photoBase64, 'base64'), {
+      detectBoundingBox: (buf) => detectProductPhotoBoundingBox(client, buf, logger),
+    })
+  } catch (err) {
+    // D-03: a photo-processing failure never blocks the extraction result —
+    // log and continue without a photo.
+    logger?.warn({ err }, 'Failed to process product photo, continuing without one')
+    productPhotoBuffer = undefined
   }
 
   return {
@@ -486,15 +479,15 @@ export async function extractBottleViaVisionAndWeb(
 // D-07: the backfill pass's prompt — verifies an already-known bottle
 // identity (name + category, no photo) against the web, rather than
 // extracting fresh details from a label image. Mirrors
-// buildExtractionPrompt's webVerified/productPhotoUrl structured-output
-// contract (D-02/D-03), adapted to a no-photo, already-known-identity
-// context.
+// buildExtractionPrompt's webVerified structured-output contract (D-02/
+// D-03), adapted to a no-photo, already-known-identity context. Text
+// verification only (see buildExtractionPrompt) — backfill has no captured
+// photo to process, and no longer fetches one from the web either.
 export function buildWebOnlyLookupPrompt(name: string, category: string): string {
   return (
     `Use the web search tool to verify this already-inventoried bottle: "${name}" (category: ${category}). ` +
-    'Search for official product information to confirm or refine its name, category, ABV, volume/size, and tasting notes, and to find a usable product photo URL. ' +
-    'When you find something useful, populate the "webVerified" object with whatever fields you can confirm (name, category, abv, volume, tastingNotes) and set "productPhotoUrl" if you find one. ' +
-    `${PRODUCT_PHOTO_URL_GUIDANCE} ` +
+    'Search for official product information to confirm or refine its name, category, ABV, volume/size, and tasting notes. ' +
+    'When you find something useful, populate the "webVerified" object with whatever fields you can confirm (name, category, abv, volume, tastingNotes). ' +
     'Leave "webVerified" entirely absent when you do not find anything useful.'
   )
 }
@@ -518,7 +511,6 @@ export async function verifyBottleViaWebSearch(
   webSearchPerformed: boolean
   webSearchError: string | undefined
   webResultsFound: boolean
-  productPhotoBuffer: Buffer | undefined
 }> {
   const prompt = buildWebOnlyLookupPrompt(name, category)
 
@@ -552,27 +544,12 @@ export async function verifyBottleViaWebSearch(
     ? undefined
     : parseStructuredOutput(response.content, webOnlyVerificationExtractionFormat, logger)
   const webVerified = parsed?.webVerified
-  const productPhotoUrl = parsed?.productPhotoUrl
 
   const { webSearchPerformed, webSearchError, webResultsFound } = parseWebSearchToolBlocks(
     response.content,
   )
 
-  let productPhotoBuffer: Buffer | undefined
-  if (productPhotoUrl && !webSearchError) {
-    try {
-      productPhotoBuffer = await fetchAndProcessProductPhoto(productPhotoUrl, {
-        detectBoundingBox: (buf) => detectProductPhotoBoundingBox(client, buf, logger),
-      })
-    } catch (err) {
-      // D-03: a photo-fetch failure never blocks the lookup result — log
-      // and continue without a photo.
-      logger?.warn({ err }, 'Failed to fetch/process product photo, continuing without one')
-      productPhotoBuffer = undefined
-    }
-  }
-
-  return { webVerified, webSearchPerformed, webSearchError, webResultsFound, productPhotoBuffer }
+  return { webVerified, webSearchPerformed, webSearchError, webResultsFound }
 }
 
 interface BottlesRoutesOptions extends FastifyPluginOptions {
@@ -707,6 +684,43 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
     },
   )
 
+  // POST /api/bottles/process-photo — owner-requested pivot: lets the owner
+  // retake an existing ingredient's photo from edit mode (AddEditIngredientView)
+  // and get back the same AI-cropped, resized, black-padded treatment a
+  // fresh scan's photo gets, without going through full vision recognition
+  // (name/category/ABV extraction) again. Same bodyLimit/size-bound pattern
+  // as /recognize (T-06-01/D-11) since it accepts the same raw-camera-photo
+  // shape.
+  app.withTypeProvider<ZodTypeProvider>().post(
+    '/process-photo',
+    {
+      bodyLimit: 5_242_880,
+      schema: {
+        body: processProductPhotoInput,
+        response: {
+          200: processProductPhotoOutput,
+          500: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (request, reply) => {
+      const anthropicClient = (opts.anthropicClient ?? getAnthropicClient()) as AnthropicVisionClient
+      try {
+        const processed = await processProductPhoto(Buffer.from(request.body.photo, 'base64'), {
+          detectBoundingBox: (buf) => detectProductPhotoBoundingBox(anthropicClient, buf, app.log),
+        })
+        return reply.status(200).send({ productPhoto: processed.toString('base64') })
+      } catch (err) {
+        // Unlike /recognize's photo processing (best-effort, D-03 — the
+        // extraction result still has value with no photo), this endpoint's
+        // entire purpose is producing a photo, so a processing failure here
+        // is a hard error rather than a silent degrade.
+        app.log.error(err)
+        return reply.status(500).send({ error: 'Photo processing failed' })
+      }
+    },
+  )
+
   // POST /api/bottles/backfill — D-07's manual, owner-triggered backfill
   // pass: a text-only (no photo) web-search verification lookup over
   // already-inventoried ingredients. Read-only against ingredients/
@@ -754,13 +768,8 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
       const results: BackfillBottleResult[] = []
       for (const target of targets) {
         try {
-          const {
-            webVerified,
-            webSearchPerformed,
-            webSearchError,
-            webResultsFound,
-            productPhotoBuffer,
-          } = await verifyBottleViaWebSearch(anthropicClient, target.name, target.categoryName, app.log)
+          const { webVerified, webSearchPerformed, webSearchError, webResultsFound } =
+            await verifyBottleViaWebSearch(anthropicClient, target.name, target.categoryName, app.log)
 
           results.push({
             ingredientId: target.id,
@@ -769,7 +778,6 @@ export const bottlesRoutes: FastifyPluginAsync<BottlesRoutesOptions> = async (ap
             webSearchPerformed,
             webSearchError,
             webResultsFound,
-            productPhoto: productPhotoBuffer?.toString('base64'),
           })
         } catch (err) {
           app.log.warn(
