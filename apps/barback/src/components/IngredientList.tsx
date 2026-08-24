@@ -5,10 +5,10 @@ import { useIngredients, useToggleStock } from '../api/useIngredients.js'
 import { IngredientRow } from './IngredientRow.js'
 
 interface IngredientListProps {
-  // Threaded through to each IngredientRow's edit affordance. Left
-  // undefined here — plan 01-04 wires this to the edit form; until then
-  // IngredientRow simply doesn't render the edit control.
-  onEdit?: (ingredient: Ingredient) => void
+  // Threaded through to each IngredientRow's tap-to-view affordance —
+  // opens the read-only IngredientDetailView (Edit/Delete now live one
+  // level in, from there).
+  onView?: (ingredient: Ingredient) => void
   // 260812-e8j: search/filter state now lives in IngredientsTab (so the
   // title/Add-button row and SearchFilterBar can render together inside one
   // sticky wrapper) and is passed down here as props.
@@ -29,7 +29,7 @@ interface IngredientListProps {
 // true-empty and filtered-empty states are distinguished by the length of
 // the UNFILTERED list, never by the filtered result being empty — a
 // mistyped search must never read as data loss.
-export function IngredientList({ onEdit, query, categoryId }: IngredientListProps) {
+export function IngredientList({ onView, query, categoryId }: IngredientListProps) {
   const { data: ingredients, isPending, isError, refetch } = useIngredients()
   const toggleStock = useToggleStock()
 
@@ -105,7 +105,7 @@ export function IngredientList({ onEdit, query, categoryId }: IngredientListProp
               <IngredientRow
                 ingredient={ingredient}
                 onCommitToggle={handleCommitToggle}
-                onEdit={onEdit}
+                onView={onView}
               />
             </li>
           ))}

@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { LEFT, RIGHT, useSwipeable } from 'react-swipeable'
-import { Button, Modal } from 'antd'
-import { DeleteOutlined, EditOutlined } from '@ant-design/icons'
+import { Button } from 'antd'
 import type { Ingredient } from '@my-bar/shared'
-import { useDeleteIngredient } from '../api/useIngredients.js'
 import { getRevealColorClass, getRowSurfaceClasses } from './swipeVisuals.js'
 
 // D-08: 3s is the concrete reading of "brief (~few seconds)" — a named,
@@ -20,7 +18,11 @@ const REVEAL_OFFSET = 80
 interface IngredientRowProps {
   ingredient: Ingredient
   onCommitToggle: (id: string, nextInStock: boolean) => void
-  onEdit?: (ingredient: Ingredient) => void
+  // Opens the read-only IngredientDetailView — replaces the row's old
+  // direct Edit/Delete buttons entirely. Edit and Delete both now live one
+  // level in, on IngredientDetailView/AddEditIngredientView, matching the
+  // "tap row -> view -> edit -> delete" flow the owner asked for.
+  onView?: (ingredient: Ingredient) => void
 }
 
 // The Barback screen's signature interaction (INV-03, D-08, D-10): swipe
@@ -28,24 +30,12 @@ interface IngredientRowProps {
 // PATCH is DEFERRED behind an undo grace-period timer rather than fired
 // immediately. Three shapes are explicitly ruled out and must never be
 // built here, even as an interim step: a toggle switch, a whole-row tap
-// target, or an immediate write with a compensating undo offered
-// afterwards — see 01-RESEARCH.md "Anti-Patterns to Avoid".
-export function IngredientRow({ ingredient, onCommitToggle, onEdit }: IngredientRowProps) {
-  const deleteIngredient = useDeleteIngredient()
-
-  function handleDelete() {
-    // Mirrors RecipeRow's Copywriting Contract exactly — exact
-    // confirmation title/body, named to this ingredient, never a
-    // single-tap delete.
-    Modal.confirm({
-      title: `Delete ${ingredient.name}?`,
-      content: "This can't be undone.",
-      okText: 'Delete',
-      okButtonProps: { danger: true },
-      onOk: () => deleteIngredient.mutate(ingredient.id),
-    })
-  }
-
+// target FOR THE STOCK TOGGLE, or an immediate write with a compensating
+// undo offered afterwards — see 01-RESEARCH.md "Anti-Patterns to Avoid".
+// A whole-row tap target for OPENING THE DETAIL VIEW (below) is a
+// different interaction entirely and does not conflict with that rule —
+// it never flips stock, only navigates.
+export function IngredientRow({ ingredient, onCommitToggle, onView }: IngredientRowProps) {
   // The target stock state a swipe is currently pending toward, or null
   // when no toggle is in flight.
   const [pending, setPending] = useState<boolean | null>(null)
@@ -197,9 +187,28 @@ export function IngredientRow({ ingredient, onCommitToggle, onEdit }: Ingredient
       <div
         className={`relative flex items-center justify-between gap-md min-h-[48px] px-md rounded-lg transition-transform ${surfaceClasses.background}`}
         style={{ transform: `translateX(${swipeOffset}px)` }}
+        role={onView ? 'button' : undefined}
+        tabIndex={onView ? 0 : undefined}
+        aria-label={onView ? `View ${ingredient.name}` : undefined}
+        onClick={() => onView?.(ingredient)}
+        onKeyDown={(event) => {
+          if (onView && (event.key === 'Enter' || event.key === ' ')) {
+            event.preventDefault()
+            onView(ingredient)
+          }
+        }}
       >
-        {/* Swipe handlers live only on the name/category content, not on
-            the edit button below — tapping Edit must never start a toggle. */}
+        {ingredient.productPhoto && (
+          <img
+            src={`data:image/jpeg;base64,${ingredient.productPhoto}`}
+            alt=""
+            className="w-10 h-10 rounded-md object-cover shrink-0"
+          />
+        )}
+        {/* Swipe handlers live only on the name/category content — tapping
+            elsewhere in the row (including the thumbnail/stock dot) opens
+            the detail view instead, via the row-level onClick above, and
+            must never start a stock toggle. */}
         <div {...handlers} className="flex flex-col min-w-0 flex-1 py-sm">
           <span className={`text-base truncate ${surfaceClasses.nameText}`}>{ingredient.name}</span>
           <span className="text-zinc-400 text-sm truncate">{ingredient.categoryName}</span>
@@ -211,30 +220,6 @@ export function IngredientRow({ ingredient, onCommitToggle, onEdit }: Ingredient
             className={`inline-block w-3 h-3 rounded-full ${
               displayedInStock ? 'bg-bar-accent' : 'bg-bar-destructive'
             }`}
-          />
-          {onEdit && (
-            <Button
-              type="text"
-              icon={<EditOutlined />}
-              aria-label="Edit"
-              style={{ minHeight: 48, minWidth: 48 }}
-              onClick={(event) => {
-                event.stopPropagation()
-                onEdit(ingredient)
-              }}
-            />
-          )}
-          <Button
-            type="text"
-            danger
-            icon={<DeleteOutlined />}
-            aria-label={`Delete ${ingredient.name}`}
-            loading={deleteIngredient.isPending}
-            style={{ minHeight: 48, minWidth: 48 }}
-            onClick={(event) => {
-              event.stopPropagation()
-              handleDelete()
-            }}
           />
         </div>
       </div>

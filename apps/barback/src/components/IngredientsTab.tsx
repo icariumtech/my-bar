@@ -5,6 +5,7 @@ import { LOW_CONFIDENCE_THRESHOLD } from '@my-bar/shared'
 import { IngredientList } from './IngredientList.js'
 import { SearchFilterBar } from './SearchFilterBar.js'
 import { AddEditIngredientView } from './views/AddEditIngredientView.js'
+import { IngredientDetailView } from './views/IngredientDetailView.js'
 import { ScanBottleView } from './views/ScanBottleView.js'
 import { DuplicateBottleView } from './views/DuplicateBottleView.js'
 import { convertAndRotatePhoto } from '../utils/imageConversion.js'
@@ -54,8 +55,11 @@ type RecognitionResult = { success: true; data: RecognizeBottleOutput } | { succ
 // — the add affordance now renders inline inside SearchFilterBar itself,
 // next to the search input, via the new onAdd/addLabel props.
 export function IngredientsTab() {
-  const [view, setView] = useState<'list' | 'scan-preview' | 'add' | 'duplicate'>('list')
+  const [view, setView] = useState<'list' | 'view' | 'scan-preview' | 'add' | 'duplicate'>('list')
   const [editing, setEditing] = useState<Ingredient>()
+  // The ingredient shown by the read-only IngredientDetailView (view ===
+  // 'view') — mirrors RecipesTab's identical viewing/editing split.
+  const [viewing, setViewing] = useState<Ingredient>()
   const [query, setQuery] = useState('')
   const [categoryId, setCategoryId] = useState<string | null>(null)
   // BOTTLE-01/02/03/04: the currently-picked photo (from the hidden file
@@ -98,6 +102,11 @@ export function IngredientsTab() {
     setPhotoFile(undefined)
     setEditing(undefined)
     setView('add')
+  }
+
+  function openView(ingredient: Ingredient) {
+    setViewing(ingredient)
+    setView('view')
   }
 
   function openEdit(ingredient: Ingredient) {
@@ -304,6 +313,13 @@ export function IngredientsTab() {
           webLookupResult={webLookupResult}
         />
       )}
+      {view === 'view' && viewing && (
+        <IngredientDetailView
+          ingredient={viewing}
+          onBack={() => setView('list')}
+          onEdit={openEdit}
+        />
+      )}
       {view === 'scan-preview' && photoFile && (
         <ScanBottleView
           photo={photoFile}
@@ -346,7 +362,7 @@ export function IngredientsTab() {
               onChooseFromLibrary={handleChooseFromLibrary}
             />
           </div>
-          <IngredientList onEdit={openEdit} query={query} categoryId={categoryId} />
+          <IngredientList onView={openView} query={query} categoryId={categoryId} />
         </div>
       )}
     </>

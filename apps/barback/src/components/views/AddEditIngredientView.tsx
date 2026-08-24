@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
-import { Alert, Button, Form, Input, Tag, Typography } from 'antd'
+import { Alert, Button, Form, Input, Modal, Tag, Typography } from 'antd'
+import { DeleteOutlined } from '@ant-design/icons'
 import type { Ingredient, IngredientInput, RecognizeBottleOutput } from '@my-bar/shared'
-import { useCreateIngredient, useUpdateIngredient } from '../../api/useIngredients.js'
+import { useCreateIngredient, useDeleteIngredient, useUpdateIngredient } from '../../api/useIngredients.js'
 import { CategoryPicker } from '../pickers/CategoryPicker.js'
 import { FullScreenHeader } from '../FullScreenHeader.js'
 import { ReconciliationField, deriveVerificationBadgeLabel } from '../ReconciliationField.js'
@@ -79,6 +80,7 @@ export function AddEditIngredientView({
 
   const createIngredient = useCreateIngredient()
   const updateIngredient = useUpdateIngredient()
+  const deleteIngredient = useDeleteIngredient()
 
   const isEditing = ingredient !== undefined
   const saving = isEditing ? updateIngredient.isPending : createIngredient.isPending
@@ -96,6 +98,15 @@ export function AddEditIngredientView({
         volume: ingredient.volume ?? undefined,
         tastingNotes: ingredient.tastingNotes ?? undefined,
         notes: ingredient.notes ?? undefined,
+        // Bug fix: this field was previously never populated in edit mode
+        // (only the fresh-scan `webLookupResult.productPhoto` branch set
+        // it), so a stored photo was silently dropped from the form —
+        // meaning a plain Save-with-no-changes would submit `undefined`
+        // and wipe out an already-fetched product photo. Registered as a
+        // hidden Form.Item below, so it round-trips through onFinish
+        // unchanged unless the owner explicitly edits it (currently no UI
+        // does).
+        productPhoto: ingredient.productPhoto ?? undefined,
       })
     } else if (prefilled) {
       form.setFieldsValue({ ...prefilled, productPhoto: webLookupResult?.productPhoto })
@@ -119,6 +130,24 @@ export function AddEditIngredientView({
     } catch {
       // Keep the owner's typed values on failure — do not reset the form.
     }
+  }
+
+  function handleDelete() {
+    if (!ingredient) return
+    // Mirrors RecipeRow/the old IngredientRow's Copywriting Contract
+    // exactly — exact confirmation title/body, named to this ingredient,
+    // never a single-tap delete. Delete moved here (edit mode) from the
+    // list row per the owner's requested tap-row-to-view/edit flow.
+    Modal.confirm({
+      title: `Delete ${ingredient.name}?`,
+      content: "This can't be undone.",
+      okText: 'Delete',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        await deleteIngredient.mutateAsync(ingredient.id)
+        onBack()
+      },
+    })
   }
 
   // D-01: reconciliation only applies to fresh scans, never edit-mode —
@@ -264,10 +293,15 @@ export function AddEditIngredientView({
             <Input type="hidden" />
           </Form.Item>
 
-          {webLookupResult?.productPhoto && (
+          {/* Bug fix: previously only rendered for a fresh scan's
+              webLookupResult.productPhoto — an already-saved ingredient's
+              own stored photo (edit mode, no fresh scan) never showed at
+              all. webLookupResult's photo takes priority when both are
+              present (a rescan in progress), since it's the newer value. */}
+          {(webLookupResult?.productPhoto ?? ingredient?.productPhoto) && (
             <img
-              src={`data:image/jpeg;base64,${webLookupResult.productPhoto}`}
-              alt="Fetched product photo"
+              src={`data:image/jpeg;base64,${webLookupResult?.productPhoto ?? ingredient?.productPhoto}`}
+              alt="Product photo"
               style={{
                 maxHeight: 200,
                 maxWidth: '100%',
@@ -279,7 +313,7 @@ export function AddEditIngredientView({
           )}
 
           {/* Plain div — the submit action, not another data field. */}
-          <div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <Button
               type="primary"
               htmlType="submit"
@@ -289,6 +323,22 @@ export function AddEditIngredientView({
             >
               Save Changes
             </Button>
+            {/* Delete moved here from the list row (IngredientRow) per the
+                owner's requested tap-row-to-view/edit flow — only
+                reachable once already in edit mode, never a single-tap
+                action from the list. */}
+            {isEditing && (
+              <Button
+                danger
+                icon={<DeleteOutlined />}
+                loading={deleteIngredient.isPending}
+                block
+                style={{ minHeight: 48 }}
+                onClick={handleDelete}
+              >
+                Delete
+              </Button>
+            )}
           </div>
         </Form>
       </main>

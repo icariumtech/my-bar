@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Ingredient, RecognizeBottleOutput } from '@my-bar/shared'
 import { AddEditIngredientView } from './AddEditIngredientView.js'
@@ -13,6 +13,24 @@ const FIXTURE_INGREDIENT_RESPONSE: Ingredient = {
   categoryName: FIXTURE_CATEGORY.name,
   note: null,
   inStock: true,
+}
+
+// Edit-mode fixture with abv/volume/tastingNotes/notes/productPhoto all
+// already set (mirrors a real ingredient that went through the Phase 8
+// backfill) — used to cover the "bug fix" case: the form must render and
+// preserve an already-stored productPhoto, not just a fresh scan's.
+const FIXTURE_INGREDIENT_WITH_PHOTO: Ingredient = {
+  id: '33333333-3333-3333-3333-333333333333',
+  name: 'Averna',
+  categoryId: FIXTURE_CATEGORY.id,
+  categoryName: FIXTURE_CATEGORY.name,
+  note: null,
+  inStock: true,
+  abv: '29%',
+  volume: '750ml',
+  tastingNotes: 'Bittersweet and herbal',
+  notes: 'Made in Sicily',
+  productPhoto: 'ZXhpc3RpbmctcGhvdG8=',
 }
 
 // Base fields every RecognizeBottleOutput fixture below needs — kept
@@ -55,6 +73,17 @@ function stubFetch() {
         status: 201,
         json: async () => FIXTURE_INGREDIENT_RESPONSE,
       } as Response)
+    }
+    if (url === `/api/ingredients/${FIXTURE_INGREDIENT_WITH_PHOTO.id}` && method === 'PATCH') {
+      const patch = JSON.parse((init?.body as string) ?? '{}')
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => ({ ...FIXTURE_INGREDIENT_WITH_PHOTO, ...patch }),
+      } as Response)
+    }
+    if (url === `/api/ingredients/${FIXTURE_INGREDIENT_WITH_PHOTO.id}` && method === 'DELETE') {
+      return Promise.resolve({ ok: true, status: 204 } as Response)
     }
 
     return Promise.reject(new Error(`Unhandled fetch in test: ${method} ${url}`))
@@ -441,7 +470,7 @@ describe('AddEditIngredientView', () => {
       },
     })
 
-    const img = screen.getByAltText('Fetched product photo') as HTMLImageElement
+    const img = screen.getByAltText('Product photo') as HTMLImageElement
     expect(img).toBeInTheDocument()
     expect(img.src).toContain('data:image/jpeg;base64,ZmFrZS1waG90bw==')
   })
@@ -453,6 +482,68 @@ describe('AddEditIngredientView', () => {
       prefilled: { name: 'Woodford', categoryId: FIXTURE_CATEGORY.id },
     })
 
-    expect(screen.queryByAltText('Fetched product photo')).not.toBeInTheDocument()
+    expect(screen.queryByAltText('Product photo')).not.toBeInTheDocument()
+  })
+
+  // Bug fix: this field was previously never populated in edit mode, so an
+  // already-saved ingredient's own stored photo silently never rendered —
+  // only a fresh scan's webLookupResult.productPhoto did.
+  it('renders the ingredient\'s own stored productPhoto in edit mode (no fresh scan)', () => {
+    stubFetch()
+    renderView({ ingredient: FIXTURE_INGREDIENT_WITH_PHOTO, onBack: vi.fn() })
+
+    const img = screen.getByAltText('Product photo') as HTMLImageElement
+    expect(img).toBeInTheDocument()
+    expect(img.src).toContain('data:image/jpeg;base64,ZXhpc3RpbmctcGhvdG8=')
+  })
+
+  it('preserves an already-stored productPhoto through a plain Save-with-no-changes in edit mode', async () => {
+    const fetchMock = stubFetch()
+    const onBack = vi.fn()
+    renderView({ ingredient: FIXTURE_INGREDIENT_WITH_PHOTO, onBack })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1))
+    const patchCall = fetchMock.mock.calls.find(
+      ([url, init]) =>
+        url === `/api/ingredients/${FIXTURE_INGREDIENT_WITH_PHOTO.id}` &&
+        (init as RequestInit | undefined)?.method === 'PATCH',
+    )
+    expect(patchCall).toBeDefined()
+    const body = JSON.parse((patchCall?.[1] as RequestInit).body as string)
+    expect(body.productPhoto).toBe('ZXhpc3RpbmctcGhvdG8=')
+  })
+
+  it('does not render a Delete button in add (create) mode', () => {
+    stubFetch()
+    renderView({ onBack: vi.fn() })
+
+    expect(screen.queryByRole('button', { name: /Delete/i })).not.toBeInTheDocument()
+  })
+
+  // Delete moved here from the list row (IngredientRow) — only reachable
+  // once already in edit mode, matching the tap-row-to-view/edit flow.
+  it('renders a Delete button in edit mode; confirming it calls DELETE and onBack', async () => {
+    const fetchMock = stubFetch()
+    const onBack = vi.fn()
+    renderView({ ingredient: FIXTURE_INGREDIENT_WITH_PHOTO, onBack })
+
+    fireEvent.click(screen.getByRole('button', { name: /Delete/i }))
+
+    // antd Modal.confirm renders into a portal — its own "Delete" confirm
+    // button is a second element with the same accessible name as the
+    // trigger, so scope to the dialog role to disambiguate.
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1))
+    expect(
+      fetchMock.mock.calls.some(
+        ([url, init]) =>
+          url === `/api/ingredients/${FIXTURE_INGREDIENT_WITH_PHOTO.id}` &&
+          (init as RequestInit | undefined)?.method === 'DELETE',
+      ),
+    ).toBe(true)
   })
 })

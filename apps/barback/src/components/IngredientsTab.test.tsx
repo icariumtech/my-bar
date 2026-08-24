@@ -245,6 +245,55 @@ describe('IngredientsTab', () => {
     expect(await screen.findByText('Bombay Sapphire')).toBeInTheDocument()
   })
 
+  // Owner-requested flow: the list row no longer has direct Edit/Delete
+  // buttons — tapping the row opens the read-only IngredientDetailView,
+  // whose own Edit button is what opens AddEditIngredientView. Delete now
+  // lives inside AddEditIngredientView's edit mode only.
+  it('tapping an ingredient row opens IngredientDetailView for that ingredient (no more direct row Edit/Delete buttons)', async () => {
+    stubFetch()
+    renderTab()
+
+    const row = await screen.findByRole('button', { name: 'View Havana Club' })
+    expect(screen.queryByRole('button', { name: /Edit/i })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Delete/i })).not.toBeInTheDocument()
+
+    fireEvent.click(row)
+
+    // IngredientDetailView renders the ingredient's own name as its header
+    // title and shows its category — distinguishing it from the plain list
+    // row, which also shows the name but not as a heading.
+    expect(await screen.findByRole('heading', { name: 'Havana Club' })).toBeInTheDocument()
+    expect(screen.getByText('Rum')).toBeInTheDocument()
+  })
+
+  it('clicking "Edit" on IngredientDetailView opens AddEditIngredientView pre-filled for that ingredient', async () => {
+    stubFetch()
+    renderTab()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'View Havana Club' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+
+    expect(await screen.findByText('Edit Ingredient')).toBeInTheDocument()
+    expect(screen.getByLabelText('Name')).toHaveValue('Havana Club')
+  })
+
+  it('renders a thumbnail image on a row whose ingredient has a stored productPhoto', async () => {
+    stubFetch({
+      ingredients: [
+        { ...FIXTURE_INGREDIENTS[0]!, productPhoto: 'ZmFrZS1waG90bw==' },
+        FIXTURE_INGREDIENTS[1]!,
+      ],
+    })
+    renderTab()
+
+    await screen.findByText('Havana Club')
+    const thumbnails = screen.getAllByAltText('')
+    expect(thumbnails).toHaveLength(1)
+    expect((thumbnails[0] as HTMLImageElement).src).toContain(
+      'data:image/jpeg;base64,ZmFrZS1waG90bw==',
+    )
+  })
+
   it('tapping "Scan bottle" then "Take Photo" clicks only the camera-capture input (D-02)', async () => {
     stubFetch()
     renderTab()
