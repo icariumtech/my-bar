@@ -192,6 +192,15 @@ async function fetchWithRevalidatedRedirects(initialUrl: string): Promise<Respon
     const response = await fetch(currentUrl, {
       signal: AbortSignal.timeout(PRODUCT_PHOTO_FETCH_TIMEOUT_MS),
       redirect: 'manual',
+      // Node's fetch sends no User-Agent by default, which some retailer
+      // sites' bot-detection treats as automated traffic and rejects
+      // outright — a plain browser-like UA is enough for most sites (not
+      // ones behind more aggressive bot protection, which no header alone
+      // gets past; that's an expected, not a fixed, limitation).
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+      },
     })
 
     if (response.status >= 300 && response.status < 400) {
