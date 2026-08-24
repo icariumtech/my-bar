@@ -146,6 +146,67 @@ describe('fetchAndProcessProductPhoto', () => {
     expect(result.toString()).toBe('processed-jpeg')
   })
 
+  it('crops to the detected bounding box before resizing, when detectBoundingBox is supplied', async () => {
+    const mockImageBuffer = new Uint8Array(8)
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: (name: string) => (name === 'Content-Type' ? 'image/jpeg' : null) },
+      body: mockBody(mockImageBuffer),
+    }) as unknown as typeof fetch
+
+    const extractSpy = vi.fn().mockReturnThis()
+    const resizeSpy = vi.fn().mockReturnThis()
+    vi.doMock('sharp', () => ({
+      default: vi.fn(() => ({
+        metadata: vi.fn().mockResolvedValue({ width: 1000, height: 500 }),
+        extract: extractSpy,
+        resize: resizeSpy,
+        jpeg: vi.fn().mockReturnThis(),
+        toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
+      })),
+    }))
+
+    const { fetchAndProcessProductPhoto } = await import('./imageProcessing.js')
+    const detectBoundingBox = vi.fn().mockResolvedValue({ left: 0.25, top: 0.1, width: 0.5, height: 0.8 })
+    const result = await fetchAndProcessProductPhoto('https://example.com/bottle.jpg', { detectBoundingBox })
+
+    expect(result.toString()).toBe('processed-jpeg')
+    expect(detectBoundingBox).toHaveBeenCalledTimes(1)
+    expect(extractSpy).toHaveBeenCalledWith({ left: 250, top: 50, width: 500, height: 400 })
+    expect(resizeSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ fit: 'contain', background: { r: 0, g: 0, b: 0 } }),
+    )
+  })
+
+  it('skips the crop and still resizes when detectBoundingBox resolves undefined (no bottle found)', async () => {
+    const mockImageBuffer = new Uint8Array(8)
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: (name: string) => (name === 'Content-Type' ? 'image/jpeg' : null) },
+      body: mockBody(mockImageBuffer),
+    }) as unknown as typeof fetch
+
+    const extractSpy = vi.fn().mockReturnThis()
+    vi.doMock('sharp', () => ({
+      default: vi.fn(() => ({
+        metadata: vi.fn().mockResolvedValue({ width: 1000, height: 500 }),
+        extract: extractSpy,
+        resize: vi.fn().mockReturnThis(),
+        jpeg: vi.fn().mockReturnThis(),
+        toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
+      })),
+    }))
+
+    const { fetchAndProcessProductPhoto } = await import('./imageProcessing.js')
+    const detectBoundingBox = vi.fn().mockResolvedValue(undefined)
+    const result = await fetchAndProcessProductPhoto('https://example.com/bottle.jpg', { detectBoundingBox })
+
+    expect(result.toString()).toBe('processed-jpeg')
+    expect(extractSpy).not.toHaveBeenCalled()
+  })
+
   it('rejects when the fetch response is not ok', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: false,

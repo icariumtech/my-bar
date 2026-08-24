@@ -2,6 +2,7 @@ import type { FastifyPluginAsync, FastifyPluginOptions } from 'fastify'
 import type { ZodTypeProvider } from '@fastify/type-provider-zod'
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { eq, inArray } from 'drizzle-orm'
+import sharp from 'sharp'
 import { z } from 'zod'
 import {
   backfillBottlesInput,
@@ -17,7 +18,7 @@ import {
 import { db as defaultDb } from '../db/client.js'
 import { categories, ingredients } from '../db/schema.js'
 import { getAnthropicClient } from '../anthropic.js'
-import { fetchAndProcessProductPhoto } from '../utils/imageProcessing.js'
+import { fetchAndProcessProductPhoto, type ProductPhotoBoundingBox } from '../utils/imageProcessing.js'
 
 // Narrow interface covering only the shape this route actually calls — lets
 // tests inject a vi.fn()-backed stub without ever instantiating the real
@@ -47,6 +48,26 @@ export interface AnthropicVisionClient {
 // never auto-populates parsed_output; see AnthropicVisionClient above).
 const bottleRecognitionExtractionFormat = zodOutputFormat(bottleRecognitionExtraction)
 const webOnlyVerificationExtractionFormat = zodOutputFormat(webOnlyVerificationExtraction)
+
+// Owner-requested (post-08 follow-up): rather than a plain resize, a
+// dedicated vision call locates the bottle within the raw fetched product
+// photo so imageProcessing.ts can crop to it before the aspect-preserving,
+// black-padded resize — the bottle fills as much of the final square as
+// possible instead of whatever crop the source retailer photo happened to
+// use. Not part of the shared package's public API contract (unlike the
+// extraction schemas above) since it's purely an internal processing detail
+// never returned to a client.
+const productPhotoCropExtraction = z.object({
+  boundingBox: z
+    .object({
+      left: z.number().min(0).max(1),
+      top: z.number().min(0).max(1),
+      width: z.number().min(0).max(1),
+      height: z.number().min(0).max(1),
+    })
+    .optional(),
+})
+const productPhotoCropExtractionFormat = zodOutputFormat(productPhotoCropExtraction)
 
 // Extracts and validates the model's structured JSON output from the final
 // text content block(s) of a messages.create() response. Concatenates all
@@ -155,6 +176,65 @@ export function formatNote({
     (part): part is string => typeof part === 'string' && part.length > 0,
   )
   return parts.join(' • ').slice(0, 200)
+}
+
+// Owner-requested crop step: a lightweight vision call on the raw fetched
+// photo, asking Claude for a tight bounding box around just the bottle so
+// imageProcessing.ts can crop to it before the final resize+pad. Best-effort
+// only — mirrors this file's existing D-03 degrade pattern: any failure
+// (refusal, parse failure, no box found, thrown error) returns undefined and
+// the caller falls through to the plain resize with no crop, never blocking
+// the photo entirely. Always re-encodes to JPEG first since the raw fetched
+// bytes could be any image format the source site served (PNG, WebP, ...),
+// and Claude's vision input requires a known, supported media type.
+export async function detectProductPhotoBoundingBox(
+  client: AnthropicVisionClient,
+  imageBuffer: Buffer,
+  logger?: { warn: (obj: unknown, msg?: string) => void },
+): Promise<ProductPhotoBoundingBox | undefined> {
+  try {
+    const jpegBuffer = await sharp(imageBuffer).jpeg({ quality: 85 }).toBuffer()
+
+    const response = await client.messages.create({
+      model: 'claude-sonnet-5',
+      max_tokens: 512,
+      output_config: {
+        effort: 'low',
+        format: productPhotoCropExtractionFormat,
+      },
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'image',
+              source: {
+                type: 'base64',
+                media_type: 'image/jpeg',
+                data: jpegBuffer.toString('base64'),
+              },
+            },
+            {
+              type: 'text',
+              text:
+                'This is a product photo. Return a tight bounding box (fractional coordinates from 0 to 1, ' +
+                'measured from the top-left) around just the bottle/product itself, excluding background ' +
+                'and any surrounding whitespace, so the bottle fills as much of the box as possible while ' +
+                'its full extent (cap to base) stays inside it. If you cannot identify one clear ' +
+                'bottle/product in the image, omit boundingBox entirely.',
+            },
+          ],
+        },
+      ],
+    })
+
+    if (response.stop_reason === 'refusal') return undefined
+    const parsed = parseStructuredOutput(response.content, productPhotoCropExtractionFormat, logger)
+    return parsed?.boundingBox
+  } catch (err) {
+    logger?.warn({ err }, 'Failed to detect product photo bounding box, continuing without a crop')
+    return undefined
+  }
 }
 
 // Illustrative (non-exhaustive, non-exclusive) examples of the target
@@ -368,7 +448,9 @@ export async function extractBottleViaVisionAndWeb(
   let productPhotoBuffer: Buffer | undefined
   if (extracted.productPhotoUrl && !webSearchError) {
     try {
-      productPhotoBuffer = await fetchAndProcessProductPhoto(extracted.productPhotoUrl)
+      productPhotoBuffer = await fetchAndProcessProductPhoto(extracted.productPhotoUrl, {
+        detectBoundingBox: (buf) => detectProductPhotoBoundingBox(client, buf, logger),
+      })
     } catch (err) {
       // D-03: a photo-fetch failure never blocks the extraction result —
       // log and continue without a photo.
@@ -464,7 +546,9 @@ export async function verifyBottleViaWebSearch(
   let productPhotoBuffer: Buffer | undefined
   if (productPhotoUrl && !webSearchError) {
     try {
-      productPhotoBuffer = await fetchAndProcessProductPhoto(productPhotoUrl)
+      productPhotoBuffer = await fetchAndProcessProductPhoto(productPhotoUrl, {
+        detectBoundingBox: (buf) => detectProductPhotoBoundingBox(client, buf, logger),
+      })
     } catch (err) {
       // D-03: a photo-fetch failure never blocks the lookup result — log
       // and continue without a photo.

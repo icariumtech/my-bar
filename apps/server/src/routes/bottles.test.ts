@@ -10,6 +10,7 @@ import {
   resolveCategoryId,
   parseWebSearchToolBlocks,
   adjustConfidenceForWebVerification,
+  detectProductPhotoBoundingBox,
 } from './bottles.js'
 import type { AnthropicVisionClient } from './bottles.js'
 
@@ -638,6 +639,55 @@ describe('POST /api/bottles/backfill', () => {
 
     const after = testDb.db.select().from(ingredients).all()
     expect(after).toEqual(before)
+  })
+})
+
+describe('detectProductPhotoBoundingBox', () => {
+  it('returns the parsed bounding box from a matching structured-output response', async () => {
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({ boundingBox: { left: 0.2, top: 0.1, width: 0.6, height: 0.8 } }),
+        },
+      ],
+    })
+    const client: AnthropicVisionClient = { messages: { create } }
+
+    const result = await detectProductPhotoBoundingBox(client, Buffer.from('fake-image'))
+
+    expect(result).toEqual({ left: 0.2, top: 0.1, width: 0.6, height: 0.8 })
+  })
+
+  it('returns undefined when the model omits boundingBox (no clear bottle found)', async () => {
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [{ type: 'text', text: JSON.stringify({}) }],
+    })
+    const client: AnthropicVisionClient = { messages: { create } }
+
+    const result = await detectProductPhotoBoundingBox(client, Buffer.from('fake-image'))
+
+    expect(result).toBeUndefined()
+  })
+
+  it('returns undefined on refusal, without throwing', async () => {
+    const create = vi.fn().mockResolvedValue({ stop_reason: 'refusal', content: [] })
+    const client: AnthropicVisionClient = { messages: { create } }
+
+    const result = await detectProductPhotoBoundingBox(client, Buffer.from('fake-image'))
+
+    expect(result).toBeUndefined()
+  })
+
+  it('returns undefined (never throws) when the vision call itself rejects', async () => {
+    const create = vi.fn().mockRejectedValue(new Error('network error'))
+    const client: AnthropicVisionClient = { messages: { create } }
+
+    const result = await detectProductPhotoBoundingBox(client, Buffer.from('fake-image'))
+
+    expect(result).toBeUndefined()
   })
 })
 
