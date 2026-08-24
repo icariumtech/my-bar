@@ -20,7 +20,7 @@ import type { AnthropicVisionClient } from './bottles.js'
 // "includes a base64 productPhoto" test below actually exercises this path.
 vi.mock('sharp', () => ({
   default: vi.fn(() => ({
-    blur: vi.fn().mockReturnThis(),
+    resize: vi.fn().mockReturnThis(),
     jpeg: vi.fn().mockReturnThis(),
     toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
   })),
@@ -426,7 +426,7 @@ describe('POST /api/bottles/recognize', () => {
     expect(body.webResultsFound).toBe(false)
   })
 
-  // D-05/D-06: a discovered productPhotoUrl is fetched, blurred, and
+  // D-05/D-06: a discovered productPhotoUrl is fetched, resized, and
   // recompressed into a base64 string in the response.
   it('includes a base64 productPhoto when the extraction includes a productPhotoUrl', async () => {
     global.fetch = vi.fn().mockResolvedValue({

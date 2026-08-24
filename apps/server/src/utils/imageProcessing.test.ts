@@ -122,7 +122,7 @@ describe('fetchAndProcessProductPhoto', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('fetches, blurs, and recompresses a valid photo URL into a Buffer', async () => {
+  it('fetches, resizes, and recompresses a valid photo URL into a Buffer', async () => {
     const mockImageBuffer = new Uint8Array(8)
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
@@ -133,7 +133,7 @@ describe('fetchAndProcessProductPhoto', () => {
 
     vi.doMock('sharp', () => ({
       default: vi.fn(() => ({
-        blur: vi.fn().mockReturnThis(),
+        resize: vi.fn().mockReturnThis(),
         jpeg: vi.fn().mockReturnThis(),
         toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
       })),
@@ -215,7 +215,7 @@ describe('fetchAndProcessProductPhoto', () => {
 
     vi.doMock('sharp', () => ({
       default: vi.fn(() => ({
-        blur: vi.fn().mockReturnThis(),
+        resize: vi.fn().mockReturnThis(),
         jpeg: vi.fn().mockReturnThis(),
         toBuffer: vi.fn().mockResolvedValue(Buffer.alloc(600_000)),
       })),
@@ -257,7 +257,7 @@ describe('fetchAndProcessProductPhoto', () => {
 
     vi.doMock('sharp', () => ({
       default: vi.fn(() => ({
-        blur: vi.fn().mockReturnThis(),
+        resize: vi.fn().mockReturnThis(),
         jpeg: vi.fn().mockReturnThis(),
         toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
       })),
@@ -297,7 +297,7 @@ describe('fetchAndProcessProductPhoto', () => {
 
     vi.doMock('sharp', () => ({
       default: vi.fn(() => ({
-        blur: vi.fn().mockReturnThis(),
+        resize: vi.fn().mockReturnThis(),
         jpeg: vi.fn().mockReturnThis(),
         toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
       })),

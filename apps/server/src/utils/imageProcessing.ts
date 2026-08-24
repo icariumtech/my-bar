@@ -11,8 +11,13 @@ import sharp from 'sharp'
 export const PRODUCT_PHOTO_FETCH_TIMEOUT_MS = 5000
 export const PRODUCT_PHOTO_MAX_CONTENT_LENGTH_BYTES = 10_000_000
 export const PRODUCT_PHOTO_MAX_OUTPUT_BYTES = 500_000
-export const PRODUCT_PHOTO_BLUR_SIGMA = 10
-export const PRODUCT_PHOTO_JPEG_QUALITY = 80
+export const PRODUCT_PHOTO_JPEG_QUALITY = 85
+// Every stored photo is normalized to the same max dimensions regardless of
+// the source image's size/aspect ratio, so the thumbnail (IngredientRow) and
+// detail view (IngredientDetailView) are always working from consistent
+// source material — `fit: 'inside'` preserves aspect ratio (no distortion/
+// forced crop) and `withoutEnlargement` never upscales a small source photo.
+export const PRODUCT_PHOTO_MAX_DIMENSION_PX = 1024
 const PRODUCT_PHOTO_MAX_REDIRECTS = 5
 // Claude's web_search tool returns webpage results, not direct image URLs —
 // the model's `productPhotoUrl` guess is very often a retailer PRODUCT PAGE
@@ -330,11 +335,18 @@ export async function fetchAndProcessProductPhoto(
 
   const imageBuffer = await readBodyWithSizeCap(response, PRODUCT_PHOTO_MAX_CONTENT_LENGTH_BYTES)
 
-  // D-05: blur + recompress before this ever leaves the server — the
-  // owner's own scan snapshot is never stored (unchanged from Phase 6); a
-  // fetched product photo is deliberately degraded, not a sharp original.
+  // D-05: normalize + recompress before this ever leaves the server — the
+  // owner's own scan snapshot is never stored (unchanged from Phase 6). An
+  // earlier version of this also blurred the whole image (not just the
+  // background), which just made every stored photo look smeared — dropped
+  // in favor of a plain resize/recompress so photos stay sharp and legible.
   const processed = await sharp(imageBuffer)
-    .blur(PRODUCT_PHOTO_BLUR_SIGMA)
+    .resize({
+      width: PRODUCT_PHOTO_MAX_DIMENSION_PX,
+      height: PRODUCT_PHOTO_MAX_DIMENSION_PX,
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
     .jpeg({ quality: PRODUCT_PHOTO_JPEG_QUALITY, progressive: true })
     .toBuffer()
 
