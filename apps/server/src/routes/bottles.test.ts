@@ -6,6 +6,7 @@ import { categories, ingredients } from '../db/schema.js'
 import {
   bottlesRoutes,
   buildExtractionPrompt,
+  buildWebOnlyLookupPrompt,
   findCategoryMatch,
   resolveCategoryId,
   parseWebSearchToolBlocks,
@@ -742,6 +743,36 @@ describe('buildExtractionPrompt', () => {
     expect(prompt.toLowerCase()).toContain('web search')
     expect(prompt).toContain('webVerified')
     expect(prompt).toContain('productPhotoUrl')
+  })
+
+  // Owner-requested follow-up: a source retailer page often has both a
+  // thumbnail and a full-resolution product shot — the prompt should steer
+  // Claude toward the latter, since the AI-crop step can only crop what
+  // it's given.
+  it('steers productPhotoUrl selection toward a full-resolution product image over a thumbnail/icon', () => {
+    const prompt = buildExtractionPrompt([])
+
+    expect(prompt.toLowerCase()).toContain('full-resolution')
+    expect(prompt.toLowerCase()).toContain('thumbnail')
+  })
+})
+
+describe('buildWebOnlyLookupPrompt', () => {
+  it('names the bottle and category, and instructs use of the web search tool', () => {
+    const prompt = buildWebOnlyLookupPrompt('Averna', 'Amaro')
+
+    expect(prompt).toContain('Averna')
+    expect(prompt).toContain('Amaro')
+    expect(prompt.toLowerCase()).toContain('web search')
+    expect(prompt).toContain('webVerified')
+    expect(prompt).toContain('productPhotoUrl')
+  })
+
+  it('steers productPhotoUrl selection toward a full-resolution product image over a thumbnail/icon', () => {
+    const prompt = buildWebOnlyLookupPrompt('Averna', 'Amaro')
+
+    expect(prompt.toLowerCase()).toContain('full-resolution')
+    expect(prompt.toLowerCase()).toContain('thumbnail')
   })
 })
 

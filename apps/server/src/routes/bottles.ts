@@ -275,6 +275,19 @@ const CATEGORY_EXAMPLES = [
 // searches and finds something useful — this makes the structured-output
 // schema the single source of the reconciliation data (never hand-parsed
 // raw web_search_tool_result snippets, 08-RESEARCH.md's "Don't Hand-Roll").
+// Owner-requested (post-08 follow-up): retailer product pages often surface
+// several image sizes for the same bottle (a small thumbnail/icon alongside
+// a full-resolution product shot) — the crop-detection step can only crop
+// what it's given, so a thumbnail source photo caps quality no matter how
+// well it crops. Steers Claude's own choice of productPhotoUrl toward the
+// larger, direct product-detail image rather than the first thumbnail it
+// finds. Shared by both the scan (buildExtractionPrompt) and backfill
+// (buildWebOnlyLookupPrompt) prompts, which both populate productPhotoUrl.
+const PRODUCT_PHOTO_URL_GUIDANCE =
+  'When choosing a productPhotoUrl, prefer a full-resolution, direct product photo showing the entire bottle ' +
+  '(from cap/closure to base) — favor a retailer\'s main product-detail image over a small thumbnail, icon, ' +
+  'search-result preview, or social-share image, even if that means picking a different source page.'
+
 export function buildExtractionPrompt(existingCategoryNames: string[]): string {
   const base =
     'Identify the brand/product name, the volume/size, the ABV, and any visible tasting notes from the bottle label in this photo. Self-report a confidence score from 0.0 to 1.0, using a lower score when the label is blurry, partially obscured, or ambiguous.\n\n' +
@@ -284,6 +297,7 @@ export function buildExtractionPrompt(existingCategoryNames: string[]): string {
   const webSearchGuidance =
     ' If the product name or ABV seems ambiguous or the label quality is low, use the web search tool to verify against official product information and fetch a product photo URL. ' +
     'When you do search and confirm details, populate the "webVerified" object with whatever fields you can confirm (name, category, abv, volume, tastingNotes) and set "productPhotoUrl" if you find one. ' +
+    `${PRODUCT_PHOTO_URL_GUIDANCE} ` +
     'Leave "webVerified" entirely absent when you do not search, or when the search finds nothing useful.'
 
   if (existingCategoryNames.length === 0) {
@@ -480,6 +494,7 @@ export function buildWebOnlyLookupPrompt(name: string, category: string): string
     `Use the web search tool to verify this already-inventoried bottle: "${name}" (category: ${category}). ` +
     'Search for official product information to confirm or refine its name, category, ABV, volume/size, and tasting notes, and to find a usable product photo URL. ' +
     'When you find something useful, populate the "webVerified" object with whatever fields you can confirm (name, category, abv, volume, tastingNotes) and set "productPhotoUrl" if you find one. ' +
+    `${PRODUCT_PHOTO_URL_GUIDANCE} ` +
     'Leave "webVerified" entirely absent when you do not find anything useful.'
   )
 }
