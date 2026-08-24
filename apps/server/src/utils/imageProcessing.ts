@@ -14,6 +14,14 @@ export const PRODUCT_PHOTO_MAX_OUTPUT_BYTES = 500_000
 export const PRODUCT_PHOTO_BLUR_SIGMA = 10
 export const PRODUCT_PHOTO_JPEG_QUALITY = 80
 const PRODUCT_PHOTO_MAX_REDIRECTS = 5
+// Claude's web_search tool returns webpage results, not direct image URLs —
+// the model's `productPhotoUrl` guess is very often a retailer PRODUCT PAGE
+// (text/html), not an image file. Rather than silently failing (the only
+// prior behavior), extract the page's og:image/twitter:image meta tag — the
+// standard way retailer/brand sites declare their canonical product photo —
+// and fetch THAT as the real image. Capped to exactly one page->image hop
+// (no further HTML-to-HTML chasing) to keep this bounded.
+const PRODUCT_PHOTO_HTML_MAX_BYTES = 2_000_000
 
 // CR-02: full RFC1918 + loopback + CGNAT ranges, checked against the parsed
 // dotted-quad octets rather than string prefixes — the old prefix-list only
@@ -240,10 +248,39 @@ async function readBodyWithSizeCap(response: Response, maxBytes: number): Promis
   return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)))
 }
 
+// Attribute-order-agnostic <meta> match — real-world pages write
+// `<meta property="og:image" content="...">` and
+// `<meta content="..." property="og:image">` both, plus single/double
+// quotes. Deliberately a regex, not a full HTML parser: this codebase has
+// no HTML-parsing dependency, and a targeted meta-tag scan is sufficient
+// for the standard, well-established og:image/twitter:image convention
+// without taking on a new dependency for one narrow extraction.
+function extractOgImageUrl(html: string): string | undefined {
+  const metaTags = html.match(/<meta\s+[^>]*>/gi) ?? []
+  for (const tag of metaTags) {
+    const isProductImageTag = /(?:property|name)\s*=\s*["'](?:og:image(?::secure_url)?|twitter:image)["']/i.test(
+      tag,
+    )
+    if (!isProductImageTag) continue
+    const contentMatch = tag.match(/content\s*=\s*["']([^"']*)["']/i)
+    if (contentMatch && contentMatch[1]) {
+      return contentMatch[1]
+    }
+  }
+  return undefined
+}
+
 // Never catches its own errors internally — the caller (bottles.ts's
 // extractBottleViaVisionAndWeb) decides whether to degrade (D-03), mirroring
 // imageConversion.ts's "throws, caller degrades" split (08-PATTERNS.md).
-export async function fetchAndProcessProductPhoto(photoUrl: string): Promise<Buffer> {
+// allowPageFallback bounds the "page -> og:image -> image" chase to exactly
+// one hop: the recursive call for the extracted og:image URL passes false,
+// so a page whose own og:image is (incorrectly) another HTML page fails
+// instead of chasing further.
+export async function fetchAndProcessProductPhoto(
+  photoUrl: string,
+  allowPageFallback = true,
+): Promise<Buffer> {
   if (!isFetchableProductPhotoUrl(photoUrl)) {
     throw new Error('Refusing to fetch product photo: URL failed isFetchableProductPhotoUrl check')
   }
@@ -252,6 +289,29 @@ export async function fetchAndProcessProductPhoto(photoUrl: string): Promise<Buf
 
   if (!response.ok) {
     throw new Error('Product photo fetch failed: non-OK response')
+  }
+
+  const contentType = response.headers.get('Content-Type') ?? ''
+
+  // Claude's web_search tool returns webpage results, not image search
+  // results — productPhotoUrl is frequently a retailer product PAGE rather
+  // than a direct image file. Extract the page's declared product image
+  // (og:image/twitter:image) and fetch that instead of failing outright.
+  if (!contentType.startsWith('image/')) {
+    if (!allowPageFallback || !contentType.startsWith('text/html')) {
+      throw new Error(`Product photo fetch rejected: unexpected Content-Type "${contentType}"`)
+    }
+
+    const htmlBuffer = await readBodyWithSizeCap(response, PRODUCT_PHOTO_HTML_MAX_BYTES)
+    const ogImageUrl = extractOgImageUrl(htmlBuffer.toString('utf-8'))
+    if (!ogImageUrl) {
+      throw new Error('Product photo fetch rejected: page has no og:image/twitter:image meta tag')
+    }
+
+    // Resolve a relative og:image URL (e.g. "/images/product.jpg") against
+    // the page it was found on.
+    const resolvedImageUrl = new URL(ogImageUrl, photoUrl).toString()
+    return fetchAndProcessProductPhoto(resolvedImageUrl, false)
   }
 
   const contentLength = response.headers.get('Content-Length')

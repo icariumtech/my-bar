@@ -431,7 +431,7 @@ describe('POST /api/bottles/recognize', () => {
   it('includes a base64 productPhoto when the extraction includes a productPhotoUrl', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      headers: { get: () => null },
+      headers: { get: (name: string) => (name === 'Content-Type' ? 'image/jpeg' : null) },
       arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)),
     }) as unknown as typeof fetch
 

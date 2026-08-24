@@ -127,7 +127,7 @@ describe('fetchAndProcessProductPhoto', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
-      headers: { get: () => null },
+      headers: { get: (name: string) => (name === 'Content-Type' ? 'image/jpeg' : null) },
       body: mockBody(mockImageBuffer),
     }) as unknown as typeof fetch
 
@@ -162,7 +162,13 @@ describe('fetchAndProcessProductPhoto', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
-      headers: { get: (name: string) => (name === 'Content-Length' ? '999999999' : null) },
+      headers: {
+        get: (name: string) => {
+          if (name === 'Content-Type') return 'image/jpeg'
+          if (name === 'Content-Length') return '999999999'
+          return null
+        },
+      },
       body: { getReader: getReaderSpy },
     }) as unknown as typeof fetch
 
@@ -181,7 +187,7 @@ describe('fetchAndProcessProductPhoto', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
-      headers: { get: () => null },
+      headers: { get: (name: string) => (name === 'Content-Type' ? 'image/jpeg' : null) },
       body: {
         getReader: () => ({
           read: async () => {
@@ -203,7 +209,7 @@ describe('fetchAndProcessProductPhoto', () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
       status: 200,
-      headers: { get: () => null },
+      headers: { get: (name: string) => (name === 'Content-Type' ? 'image/jpeg' : null) },
       body: mockBody(mockImageBuffer),
     }) as unknown as typeof fetch
 
@@ -217,6 +223,136 @@ describe('fetchAndProcessProductPhoto', () => {
 
     const { fetchAndProcessProductPhoto } = await import('./imageProcessing.js')
     await expect(fetchAndProcessProductPhoto('https://example.com/bottle.jpg')).rejects.toThrow()
+  })
+
+  // Claude's web_search tool returns webpage results, not image search
+  // results — productPhotoUrl is very often a retailer PRODUCT PAGE
+  // (text/html) rather than a direct image file. A page's og:image meta tag
+  // is the standard way sites declare their canonical product photo; this
+  // fetches the page, extracts it, and fetches THAT as the real image.
+  it('extracts and fetches og:image when productPhotoUrl resolves to an HTML page', async () => {
+    const mockImageBuffer = new Uint8Array(8)
+    const html =
+      '<html><head><meta property="og:title" content="Bottle"><meta property="og:image" content="https://example.com/real-bottle.jpg"></head></html>'
+    const fetchSpy = vi.fn().mockImplementation(async (url: string) => {
+      if (url === 'https://example.com/product-page') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (name: string) => (name === 'Content-Type' ? 'text/html; charset=utf-8' : null) },
+          body: mockBody(new TextEncoder().encode(html)),
+        }
+      }
+      if (url === 'https://example.com/real-bottle.jpg') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (name: string) => (name === 'Content-Type' ? 'image/jpeg' : null) },
+          body: mockBody(mockImageBuffer),
+        }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    global.fetch = fetchSpy as unknown as typeof fetch
+
+    vi.doMock('sharp', () => ({
+      default: vi.fn(() => ({
+        blur: vi.fn().mockReturnThis(),
+        jpeg: vi.fn().mockReturnThis(),
+        toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
+      })),
+    }))
+
+    const { fetchAndProcessProductPhoto } = await import('./imageProcessing.js')
+    const result = await fetchAndProcessProductPhoto('https://example.com/product-page')
+
+    expect(result).toBeInstanceOf(Buffer)
+    expect(result.toString()).toBe('processed-jpeg')
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('resolves a relative og:image URL against the page it was found on', async () => {
+    const mockImageBuffer = new Uint8Array(8)
+    const html = '<meta property="og:image" content="/images/real-bottle.jpg">'
+    const fetchSpy = vi.fn().mockImplementation(async (url: string) => {
+      if (url === 'https://example.com/product-page') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (name: string) => (name === 'Content-Type' ? 'text/html' : null) },
+          body: mockBody(new TextEncoder().encode(html)),
+        }
+      }
+      if (url === 'https://example.com/images/real-bottle.jpg') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (name: string) => (name === 'Content-Type' ? 'image/jpeg' : null) },
+          body: mockBody(mockImageBuffer),
+        }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    global.fetch = fetchSpy as unknown as typeof fetch
+
+    vi.doMock('sharp', () => ({
+      default: vi.fn(() => ({
+        blur: vi.fn().mockReturnThis(),
+        jpeg: vi.fn().mockReturnThis(),
+        toBuffer: vi.fn().mockResolvedValue(Buffer.from('processed-jpeg')),
+      })),
+    }))
+
+    const { fetchAndProcessProductPhoto } = await import('./imageProcessing.js')
+    const result = await fetchAndProcessProductPhoto('https://example.com/product-page')
+    expect(result.toString()).toBe('processed-jpeg')
+  })
+
+  it('rejects an HTML page with no og:image/twitter:image meta tag', async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: (name: string) => (name === 'Content-Type' ? 'text/html' : null) },
+      body: mockBody(new TextEncoder().encode('<html><head><title>No image here</title></head></html>')),
+    }) as unknown as typeof fetch
+
+    const { fetchAndProcessProductPhoto } = await import('./imageProcessing.js')
+    await expect(fetchAndProcessProductPhoto('https://example.com/product-page')).rejects.toThrow(
+      /no og:image/,
+    )
+  })
+
+  // Bounds the page->image chase to exactly one hop — an og:image that is
+  // itself (incorrectly) another HTML page must not be chased further.
+  it('does not chase a second HTML hop when the extracted og:image is itself HTML', async () => {
+    const fetchSpy = vi.fn().mockImplementation(async (url: string) => {
+      if (url === 'https://example.com/product-page') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (name: string) => (name === 'Content-Type' ? 'text/html' : null) },
+          body: mockBody(
+            new TextEncoder().encode('<meta property="og:image" content="https://example.com/another-page">'),
+          ),
+        }
+      }
+      if (url === 'https://example.com/another-page') {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: (name: string) => (name === 'Content-Type' ? 'text/html' : null) },
+          body: mockBody(new TextEncoder().encode('<html>still not an image</html>')),
+        }
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    global.fetch = fetchSpy as unknown as typeof fetch
+
+    const { fetchAndProcessProductPhoto } = await import('./imageProcessing.js')
+    await expect(fetchAndProcessProductPhoto('https://example.com/product-page')).rejects.toThrow(
+      /unexpected Content-Type/,
+    )
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
   })
 
   // CR-02 (redirect bypass): a URL that passes the initial check must not
