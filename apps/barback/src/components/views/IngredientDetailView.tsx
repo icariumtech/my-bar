@@ -52,14 +52,16 @@ export function IngredientDetailView({ ingredient, onBack, onEdit }: IngredientD
               src={`data:image/jpeg;base64,${ingredient.productPhoto}`}
               alt={ingredient.name}
               style={{
-                // Explicit auto (not just maxHeight/maxWidth) so the
-                // browser always sizes from the image's own aspect ratio —
-                // this container is a flex column, and flexbox's default
-                // align-items: stretch otherwise stretches the img's width
-                // to fill the row while only height gets capped by
-                // maxHeight, squashing the image vertically.
-                width: 'auto',
-                height: 'auto',
+                // The real fix: this container is a flex column, and
+                // flexbox's default align-items: stretch forces a flex
+                // item's cross-axis size (width, here) to fill the row
+                // whenever that property computes to 'auto' — which
+                // `width: 'auto'` explicitly IS, so that alone (this repo's
+                // first attempted fix) did nothing; 'auto' is precisely the
+                // value stretch overrides. alignSelf: 'flex-start' opts
+                // this one flex item out of stretch entirely, so its box
+                // sizes from the image's own intrinsic aspect ratio instead.
+                alignSelf: 'flex-start',
                 maxHeight: 240,
                 maxWidth: '100%',
                 display: 'block',
