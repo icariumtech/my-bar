@@ -52,6 +52,14 @@ export function IngredientDetailView({ ingredient, onBack, onEdit }: IngredientD
               src={`data:image/jpeg;base64,${ingredient.productPhoto}`}
               alt={ingredient.name}
               style={{
+                // Explicit auto (not just maxHeight/maxWidth) so the
+                // browser always sizes from the image's own aspect ratio —
+                // this container is a flex column, and flexbox's default
+                // align-items: stretch otherwise stretches the img's width
+                // to fill the row while only height gets capped by
+                // maxHeight, squashing the image vertically.
+                width: 'auto',
+                height: 'auto',
                 maxHeight: 240,
                 maxWidth: '100%',
                 display: 'block',

@@ -357,6 +357,11 @@ export function AddEditIngredientView({
                   src={`data:image/jpeg;base64,${currentPhoto}`}
                   alt="Product photo"
                   style={{
+                    // See IngredientDetailView's identical fix — explicit
+                    // auto so the browser always sizes from the image's own
+                    // aspect ratio, not just maxHeight/maxWidth caps.
+                    width: 'auto',
+                    height: 'auto',
                     maxHeight: 200,
                     maxWidth: '100%',
                     display: 'block',
