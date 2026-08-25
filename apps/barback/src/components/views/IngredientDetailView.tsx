@@ -58,10 +58,11 @@ export function IngredientDetailView({ ingredient, onBack, onEdit }: IngredientD
                 // whenever that property computes to 'auto' — which
                 // `width: 'auto'` explicitly IS, so that alone (this repo's
                 // first attempted fix) did nothing; 'auto' is precisely the
-                // value stretch overrides. alignSelf: 'flex-start' opts
-                // this one flex item out of stretch entirely, so its box
-                // sizes from the image's own intrinsic aspect ratio instead.
-                alignSelf: 'flex-start',
+                // value stretch overrides. alignSelf: 'center' opts this one
+                // flex item out of stretch entirely (sizing from the
+                // image's own intrinsic aspect ratio) and centers it
+                // horizontally within the column at the same time.
+                alignSelf: 'center',
                 maxHeight: 240,
                 maxWidth: '100%',
                 display: 'block',
