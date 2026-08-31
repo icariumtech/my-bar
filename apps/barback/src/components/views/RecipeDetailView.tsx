@@ -81,7 +81,13 @@ export function RecipeDetailView({ recipe, onBack }: RecipeDetailViewProps) {
                       }}
                       aria-label={`${ing.status} status`}
                     />
-                    {`${ing.quantity} ${ing.unit} ${ing.categoryName}`}
+                    {/* 260826-oqx: locked line (requiresSpecific=true,
+                        non-null ingredientName) shows the specific
+                        ingredient name; every other line falls back to
+                        the category name. */}
+                    {`${ing.quantity} ${ing.unit} ${
+                      ing.requiresSpecific && ing.ingredientName ? ing.ingredientName : ing.categoryName
+                    }`}
                   </span>
                 </List.Item>
               )}

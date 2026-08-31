@@ -1,10 +1,71 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { serializerCompiler, validatorCompiler } from '@fastify/type-provider-zod'
 import { eq } from 'drizzle-orm'
+import { resolve4, resolve6 } from 'node:dns/promises'
+import { extractRecipeFromPhotoInput, extractRecipeFromTextInput } from '@my-bar/shared'
 import { createTestDb } from '../db/test-helpers.js'
 import { categories, glassware, ingredients, recipeIngredients, recipeTags, tags } from '../db/schema.js'
-import { recipesRoutes } from './recipes.js'
+import { recipesRoutes, buildRecipeExtractionPrompt, isBaseSpiritTerm } from './recipes.js'
+import type { AnthropicVisionClient } from './bottles.js'
+
+// ssrfValidation.ts's resolveHostIsPrivate() resolves the extraction
+// target's hostname via node:dns/promises before ever fetching it — mocked
+// here (module-level, hoisted by vitest) so the extract-from-url tests below
+// never perform a real DNS lookup. Configured per-test in beforeEach.
+vi.mock('node:dns/promises', () => ({
+  resolve4: vi.fn(),
+  resolve6: vi.fn(),
+}))
+
+describe('buildRecipeExtractionPrompt', () => {
+  it('instructs Claude to set ingredientName for every line except a bare base-spirit/category term', () => {
+    const prompt = buildRecipeExtractionPrompt([])
+
+    expect(prompt).toContain('ingredientName')
+    expect(prompt).toContain('Bourbon')
+    expect(prompt).toContain('Rye')
+  })
+
+  it('no longer cites Simple Syrup or Lemon Juice as exempt/generic examples anywhere (quick 260827-p93)', () => {
+    const prompt = buildRecipeExtractionPrompt([])
+
+    expect(prompt).not.toContain('Simple Syrup')
+    expect(prompt).not.toContain('Lemon Juice')
+  })
+
+  it('lists tsp, tbsp, top as allowed units and ties "top" to quantity "1"', () => {
+    const prompt = buildRecipeExtractionPrompt([])
+
+    expect(prompt).toContain('tsp')
+    expect(prompt).toContain('tbsp')
+    expect(prompt).toContain('top')
+    expect(prompt).toContain('quantity exactly "1"')
+  })
+
+  it('clarifies that using unit "top" is not by itself a reason to lower confidence (quick 260827-v2f)', () => {
+    const prompt = buildRecipeExtractionPrompt([])
+
+    expect(prompt).toContain(
+      'Using unit "top" is not by itself a reason to lower an ingredient\'s confidence score'
+    )
+    expect(prompt).toContain('reflect how certain you are about WHICH ingredient is named')
+    expect(prompt).toContain('not whether the line has a discrete measured quantity')
+  })
+})
+
+describe('isBaseSpiritTerm', () => {
+  it('matches bare base-spirit terms case-insensitively and trimmed', () => {
+    expect(isBaseSpiritTerm('Bourbon')).toBe(true)
+    expect(isBaseSpiritTerm('  rye  ')).toBe(true)
+    expect(isBaseSpiritTerm('GIN')).toBe(true)
+  })
+
+  it('no longer treats Simple Syrup or Lemon Juice as exempt (quick 260827-p93)', () => {
+    expect(isBaseSpiritTerm('Simple Syrup')).toBe(false)
+    expect(isBaseSpiritTerm('Lemon Juice')).toBe(false)
+  })
+})
 
 describe('GET /api/recipes', () => {
   let testDb: ReturnType<typeof createTestDb>
@@ -982,5 +1043,870 @@ describe('DELETE /api/recipes/:id', () => {
 
     const second = await app.inject({ method: 'DELETE', url: `/api/recipes/${created.id}` })
     expect(second.statusCode).toBe(404)
+  })
+})
+
+// RECIPE-AI-02: the phase's tracer slice — SSRF-safe fetch -> HTML-to-text
+// -> Claude structured extraction -> mapExtractionToPrefill(), proven
+// end-to-end with a mocked global fetch (public HTML fixture) and a mocked
+// Anthropic client (mirrors bottles.test.ts's `{ messages: { create } }`
+// injection pattern), before any frontend work depends on the response
+// shape (07-01-PLAN.md).
+describe('POST /api/recipes/extract-from-url', () => {
+  let testDb: ReturnType<typeof createTestDb>
+
+  const RECIPE_HTML = `
+    <html>
+      <head><title>Margarita Recipe</title></head>
+      <body>
+        <nav><a href="/">Home</a><a href="/about">About</a></nav>
+        <article>
+          <h1>Margarita</h1>
+          <p>
+            A classic margarita is a bright, balanced cocktail of tequila, lime
+            juice, and orange liqueur, shaken hard with ice and strained into a
+            salt-rimmed glass. It has been a staple of the American bar scene
+            for decades and remains one of the most requested tequila cocktails
+            anywhere.
+          </p>
+          <p>Ingredients: 2 oz tequila, 1 oz fresh lime juice, 0.5 oz triple sec.</p>
+          <p>Shake all ingredients vigorously with ice, then strain into a chilled, salt-rimmed glass.</p>
+        </article>
+      </body>
+    </html>
+  `
+
+  beforeEach(() => {
+    testDb = createTestDb()
+    vi.mocked(resolve4).mockResolvedValue(['93.184.216.34'])
+    vi.mocked(resolve6).mockRejectedValue(new Error('no AAAA record'))
+  })
+
+  afterEach(() => {
+    testDb.cleanup()
+    vi.unstubAllGlobals()
+    vi.clearAllMocks()
+  })
+
+  function buildTestApp(anthropicClient: AnthropicVisionClient) {
+    const app = Fastify()
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(serializerCompiler)
+    app.register(recipesRoutes, { prefix: '/api/recipes', db: testDb.db, anthropicClient })
+    return app
+  }
+
+  function seedCategory(name: string) {
+    const id = crypto.randomUUID()
+    testDb.db.insert(categories).values({ id, name }).run()
+    return id
+  }
+
+  function stubPublicHtmlFetch(html: string) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(new Response(html, { status: 200, headers: { 'content-type': 'text/html' } })),
+    )
+  }
+
+  it('returns 200 with a recipeExtractionResponse-shaped body for a mocked happy-path URL + Claude response', async () => {
+    const tequilaId = seedCategory('Tequila')
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'tequila',
+                quantity: '2',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake all ingredients with ice', 'Strain into a chilled, salt-rimmed glass'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.name).toBe('Margarita')
+    expect(body.prefill.ingredients[0].categoryId).toBe(tequilaId)
+    expect(body.prefill.ingredients[0].suggestedCategoryName).toBe('Tequila')
+    expect(body.lowConfidenceFields).toEqual([])
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats a "tsp" ingredient line as exact, not inexact — lowConfidenceFields omits ingredients.0.unit', async () => {
+    seedCategory('Tequila')
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'tequila',
+                quantity: '1',
+                unit: 'tsp',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake all ingredients with ice', 'Strain into a chilled, salt-rimmed glass'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.lowConfidenceFields).not.toContain('ingredients.0.unit')
+  })
+
+  it('round-trips a "top" ingredient line through mapExtractionToPrefill with quantity "1" preserved', async () => {
+    seedCategory('Tequila')
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'prosecco',
+                quantity: '1',
+                unit: 'top',
+                unitIsInexactMapping: false,
+                confidence: 0.9,
+              },
+            ],
+            method: ['Shake all ingredients with ice', 'Strain into a chilled, salt-rimmed glass'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.ingredients[0].unit).toBe('top')
+    expect(body.prefill.ingredients[0].quantity).toBe('1')
+  })
+
+  it("calls Claude with output_config.effort set to 'medium'", async () => {
+    seedCategory('Tequila')
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'tequila',
+                quantity: '2',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake all ingredients with ice', 'Strain into a chilled, salt-rimmed glass'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(create.mock.calls[0][0].output_config.effort).toBe('medium')
+  })
+
+  it('flags an unmatched category and a below-threshold ingredient without failing the whole extraction', async () => {
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'mezcal',
+                quantity: '2',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.4,
+              },
+            ],
+            method: ['Shake', 'Strain'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.ingredients[0].categoryId).toBeUndefined()
+    // sanitizeCategoryName (reused from bottles.ts) only trims/bounds the
+    // raw guess — it never capitalizes — so an unmatched lowercase guess
+    // stays lowercase; owner confirmation in CategoryPicker is the actual
+    // correction step, not this sanitization.
+    expect(body.prefill.ingredients[0].suggestedCategoryName).toBe('mezcal')
+    expect(body.lowConfidenceFields).toEqual(['ingredients.0'])
+  })
+
+  // Quick task 260826-uw4: specific-ingredient-name matching against real
+  // inventory, independent of the category-only match above.
+  it('resolves a specific ingredientName that matches an existing ingredient — categoryId/suggestedCategoryName come from the matched ingredient, requiresSpecific is set, and no suggestedIngredientName appears', async () => {
+    const aperitifId = seedCategory('Aperitif')
+    const lilletId = crypto.randomUUID()
+    testDb.db
+      .insert(ingredients)
+      .values({ id: lilletId, name: 'Lillet Blanc', categoryId: aperitifId, inStock: true })
+      .run()
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'Aperitif',
+                ingredientName: 'Lillet Blanc',
+                quantity: '2',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake', 'Strain'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.ingredients[0].ingredientId).toBe(lilletId)
+    expect(body.prefill.ingredients[0].categoryId).toBe(aperitifId)
+    expect(body.prefill.ingredients[0].suggestedCategoryName).toBe('Aperitif')
+    expect(body.prefill.ingredients[0].requiresSpecific).toBe(true)
+    expect(body.prefill.ingredients[0].suggestedIngredientName).toBeUndefined()
+  })
+
+  it('flags a specific ingredientName with no matching ingredient row via suggestedIngredientName, even though its category matched', async () => {
+    const aperitifId = seedCategory('Aperitif')
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'Aperitif',
+                ingredientName: 'Lillet Blanc',
+                quantity: '2',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake', 'Strain'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.ingredients[0].categoryId).toBe(aperitifId)
+    expect(body.prefill.ingredients[0].ingredientId).toBeUndefined()
+    expect(body.prefill.ingredients[0].suggestedIngredientName).toBe('Lillet Blanc')
+  })
+
+  it("sets suggestedIngredientName for Simple Syrup when unmatched — no longer exempt (quick 260827-p93 reverses 260827-n4d)", async () => {
+    const staplesId = seedCategory('Staples')
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'Staples',
+                ingredientName: 'Simple Syrup',
+                quantity: '0.5',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake', 'Strain'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.ingredients[0].categoryId).toBe(staplesId)
+    expect(body.prefill.ingredients[0].ingredientId).toBeUndefined()
+    expect(body.prefill.ingredients[0].suggestedIngredientName).toBe('Simple Syrup')
+  })
+
+  it('resolves Simple Syrup to a real ingredient match when the owner genuinely stocks it (always-attempt-match behavior, quick 260827-p93)', async () => {
+    const staplesId = seedCategory('Staples')
+    const simpleSyrupId = crypto.randomUUID()
+    testDb.db
+      .insert(ingredients)
+      .values({ id: simpleSyrupId, name: 'Simple Syrup', categoryId: staplesId, inStock: true })
+      .run()
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'Staples',
+                ingredientName: 'Simple Syrup',
+                quantity: '0.5',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake', 'Strain'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.ingredients[0].ingredientId).toBe(simpleSyrupId)
+    expect(body.prefill.ingredients[0].requiresSpecific).toBe(true)
+  })
+
+  it("never sets suggestedIngredientName for a bare base-spirit term (e.g. 'Bourbon'), even when Claude's raw output includes an ingredientName for it (quick 260827-p93 backstop)", async () => {
+    const bourbonId = seedCategory('Bourbon')
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Old Fashioned',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'Bourbon',
+                ingredientName: 'Bourbon',
+                quantity: '2',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Stir', 'Strain'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.ingredients[0].categoryId).toBe(bourbonId)
+    expect(body.prefill.ingredients[0].ingredientId).toBeUndefined()
+    expect(body.prefill.ingredients[0].suggestedIngredientName).toBeUndefined()
+  })
+
+  it('never sets ingredientId or suggestedIngredientName for a generic line with no ingredientName', async () => {
+    stubPublicHtmlFetch(RECIPE_HTML)
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'Staples',
+                quantity: '1',
+                unit: 'barspoon',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake', 'Strain'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.ingredients[0].ingredientId).toBeUndefined()
+    expect(body.prefill.ingredients[0].suggestedIngredientName).toBeUndefined()
+  })
+
+  // T-07-04/T-06-03 precedent: every URL-extraction failure mode degrades to
+  // the SAME generic 500, never a distinct/more-detailed error path, and
+  // never leaks the underlying fetch/parse/SDK error message.
+  it('returns a generic 500 (never leaking detail) when fetchUrlSafe itself fails', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('secret network failure detail')))
+    const create = vi.fn()
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(500)
+    const body = res.json()
+    expect(body).toEqual({ error: 'Recipe extraction failed' })
+    expect(JSON.stringify(body)).not.toContain('secret network failure detail')
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('returns a generic 500 when the fetched page has no article-like content', async () => {
+    stubPublicHtmlFetch(
+      '<html><head><title>Nav</title></head><body><nav><a href="/">Home</a><a href="/about">About</a><a href="/contact">Contact</a></nav></body></html>',
+    )
+    const create = vi.fn()
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/no-recipe-here' },
+    })
+
+    expect(res.statusCode).toBe(500)
+    expect(res.json()).toEqual({ error: 'Recipe extraction failed' })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('returns a generic 500 (never leaking detail) when the Anthropic client rejects', async () => {
+    stubPublicHtmlFetch(RECIPE_HTML)
+    const create = vi.fn().mockRejectedValue(new Error('secret upstream failure detail'))
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-url',
+      payload: { url: 'https://example-recipes.test/margarita' },
+    })
+
+    expect(res.statusCode).toBe(500)
+    const body = res.json()
+    expect(body).toEqual({ error: 'Recipe extraction failed' })
+    expect(JSON.stringify(body)).not.toContain('secret upstream failure detail')
+  })
+})
+
+// RECIPE-AI-03 (07-02-PLAN.md): the photo-extraction sibling route — reuses
+// extractRecipeViaVision()/mapExtractionToPrefill()/buildRecipeExtractionPrompt()
+// from Plan 07-01 unchanged, with an `{ type: 'image', base64 }` content
+// block instead of `{ type: 'text' }`. Mirrors bottles.test.ts's
+// `/recognize` bodyLimit-413 test and the extract-from-url describe block's
+// mocked-Anthropic-client pattern above.
+describe('POST /api/recipes/extract-from-photo', () => {
+  let testDb: ReturnType<typeof createTestDb>
+
+  beforeEach(() => {
+    testDb = createTestDb()
+  })
+
+  afterEach(() => {
+    testDb.cleanup()
+  })
+
+  function buildTestApp(anthropicClient: AnthropicVisionClient) {
+    const app = Fastify()
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(serializerCompiler)
+    app.register(recipesRoutes, { prefix: '/api/recipes', db: testDb.db, anthropicClient })
+    return app
+  }
+
+  function seedCategory(name: string) {
+    const id = crypto.randomUUID()
+    testDb.db.insert(categories).values({ id, name }).run()
+    return id
+  }
+
+  it('returns 200 with a recipeExtractionResponse-shaped body identical in shape to the URL path', async () => {
+    const tequilaId = seedCategory('Tequila')
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'tequila',
+                quantity: '2',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake all ingredients with ice', 'Strain into a chilled, salt-rimmed glass'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-photo',
+      payload: { photo: 'ZmFrZS1iYXNlNjQ=' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body).toHaveProperty('prefill')
+    expect(body).toHaveProperty('lowConfidenceFields')
+    expect(body.prefill.name).toBe('Margarita')
+    expect(body.prefill.ingredients[0].categoryId).toBe(tequilaId)
+    expect(body.prefill.ingredients[0].suggestedCategoryName).toBe('Tequila')
+    expect(body.lowConfidenceFields).toEqual([])
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  // [Rule 1 - Bug] A >8,000,000-char payload is ALSO >5,242,880 bytes, so
+  // the route's own bodyLimit always intercepts it first (413), exactly
+  // like bottle.ts's identical recognizeBottleInput bound, whose own inline
+  // comment calls this "a defense-in-depth secondary limit" for exactly this
+  // reason. Asserting a plain "400, not 413" via app.inject() is therefore
+  // unreachable — verified directly here as a schema-level unit test of the
+  // Zod bound itself instead, which is what's actually reachable/testable.
+  it('rejects a >8,000,000-character photo string at the Zod schema level (defense-in-depth, mirrors recognizeBottleInput)', () => {
+    const result = extractRecipeFromPhotoInput.safeParse({ photo: 'x'.repeat(8_000_001) })
+    expect(result.success).toBe(false)
+  })
+
+  it('returns 413 when the request body exceeds the configured bodyLimit, before Zod validation ever runs', async () => {
+    const create = vi.fn()
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-photo',
+      payload: { photo: 'x'.repeat(6_000_000) },
+    })
+
+    expect(res.statusCode).toBe(413)
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('returns a generic 500 (never leaking detail) when the Anthropic client rejects', async () => {
+    const create = vi.fn().mockRejectedValue(new Error('secret upstream failure detail'))
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-photo',
+      payload: { photo: 'ZmFrZS1iYXNlNjQ=' },
+    })
+
+    expect(res.statusCode).toBe(500)
+    const body = res.json()
+    expect(body).toEqual({ error: 'Recipe extraction failed' })
+    expect(JSON.stringify(body)).not.toContain('secret upstream failure detail')
+  })
+
+  it('returns a generic 500 when Claude refuses (stop_reason: refusal)', async () => {
+    const create = vi.fn().mockResolvedValue({ stop_reason: 'refusal', content: [] })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-photo',
+      payload: { photo: 'ZmFrZS1iYXNlNjQ=' },
+    })
+
+    expect(res.statusCode).toBe(500)
+    expect(res.json()).toEqual({ error: 'Recipe extraction failed' })
+  })
+})
+
+// RECIPE-AI-04/RECIPE-AI-05 (quick 260826-kzq): the pasted-text sibling of
+// /extract-from-url — no fetch/Readability step at all, so no
+// stubPublicHtmlFetch/resolve4/resolve6 SSRF mocking is needed here. Reuses
+// extractRecipeViaVision()/mapExtractionToPrefill() unchanged with an
+// `{ type: 'text' }` content block built directly from the request body.
+describe('POST /api/recipes/extract-from-text', () => {
+  let testDb: ReturnType<typeof createTestDb>
+
+  beforeEach(() => {
+    testDb = createTestDb()
+  })
+
+  afterEach(() => {
+    testDb.cleanup()
+  })
+
+  function buildTestApp(anthropicClient: AnthropicVisionClient) {
+    const app = Fastify()
+    app.setValidatorCompiler(validatorCompiler)
+    app.setSerializerCompiler(serializerCompiler)
+    app.register(recipesRoutes, { prefix: '/api/recipes', db: testDb.db, anthropicClient })
+    return app
+  }
+
+  function seedCategory(name: string) {
+    const id = crypto.randomUUID()
+    testDb.db.insert(categories).values({ id, name }).run()
+    return id
+  }
+
+  it('returns 200 with a recipeExtractionResponse-shaped body for a mocked happy-path text extraction', async () => {
+    const tequilaId = seedCategory('Tequila')
+
+    const create = vi.fn().mockResolvedValue({
+      stop_reason: 'end_turn',
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            name: 'Margarita',
+            nameConfidence: 0.95,
+            ingredients: [
+              {
+                categoryName: 'tequila',
+                quantity: '2',
+                unit: 'oz',
+                unitIsInexactMapping: false,
+                confidence: 0.95,
+              },
+            ],
+            method: ['Shake all ingredients with ice', 'Strain into a chilled, salt-rimmed glass'],
+            methodConfidence: 0.9,
+          }),
+        },
+      ],
+    })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-text',
+      payload: { text: 'Margarita: 2oz tequila, 1oz lime juice, 0.5oz triple sec. Shake and strain.' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.prefill.name).toBe('Margarita')
+    expect(body.prefill.ingredients[0].categoryId).toBe(tequilaId)
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('extractRecipeFromTextInput rejects empty/whitespace-only text at the Zod schema level', () => {
+    expect(extractRecipeFromTextInput.safeParse({ text: '' }).success).toBe(false)
+    expect(extractRecipeFromTextInput.safeParse({ text: '   ' }).success).toBe(false)
+  })
+
+  it('returns 400 for an empty-text request body, reachable via a real HTTP request (unlike the photo route\'s oversized-payload case)', async () => {
+    const create = vi.fn()
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-text',
+      payload: { text: '' },
+    })
+
+    expect(res.statusCode).toBe(400)
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 for a text body over 20,000 characters, reachable via a real HTTP request', async () => {
+    const create = vi.fn()
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-text',
+      payload: { text: 'x'.repeat(20_001) },
+    })
+
+    expect(res.statusCode).toBe(400)
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('returns a generic 500 (never leaking detail) when the Anthropic client rejects', async () => {
+    const create = vi.fn().mockRejectedValue(new Error('secret upstream failure detail'))
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-text',
+      payload: { text: 'Margarita: 2oz tequila, 1oz lime juice.' },
+    })
+
+    expect(res.statusCode).toBe(500)
+    const body = res.json()
+    expect(body).toEqual({ error: 'Recipe extraction failed' })
+    expect(JSON.stringify(body)).not.toContain('secret upstream failure detail')
+  })
+
+  it('returns a generic 500 when Claude refuses (stop_reason: refusal)', async () => {
+    const create = vi.fn().mockResolvedValue({ stop_reason: 'refusal', content: [] })
+    const app = buildTestApp({ messages: { create } })
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/recipes/extract-from-text',
+      payload: { text: 'Margarita: 2oz tequila, 1oz lime juice.' },
+    })
+
+    expect(res.statusCode).toBe(500)
+    expect(res.json()).toEqual({ error: 'Recipe extraction failed' })
   })
 })

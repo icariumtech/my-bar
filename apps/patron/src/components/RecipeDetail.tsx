@@ -15,9 +15,9 @@ interface RecipeDetailProps {
 // invalidation of ['recipes'] also reaches an open detail screen (D-47).
 //
 // D-39 differences from RecipeCard (03-01, D-38): full tag list (no
-// .slice(0, 3)) and ingredient lines show category names only, same as
-// the card — but the missing-ingredient detail (D-44) surfaces ONLY here,
-// never on the card.
+// .slice(0, 3)); ingredient lines apply the same locked-vs-category name
+// rule as the card (260826-oqx) — but the missing-ingredient detail
+// (D-44) surfaces ONLY here, never on the card.
 //
 // Patron builds its own minimal header rather than reusing Barback's
 // antd-based header component, since Patron has no antd dependency.
@@ -144,11 +144,14 @@ export function RecipeDetail({ recipeId, onBack }: RecipeDetailProps) {
             <h3 className="text-white mb-sm">Ingredients</h3>
             {/* Ingredient lines are guaranteed non-empty by the existing
                 recipeInput.ingredients Zod boundary (min 1) — no empty
-                state needed here. Only the category name is ever shown. */}
+                state needed here. 260826-oqx: a locked line
+                (requiresSpecific=true, non-null ingredientName) shows the
+                specific ingredient name; every other line falls back to
+                the category name. */}
             <ul className="flex flex-col gap-xs">
               {recipe.ingredients.map((i) => (
                 <li key={i.id} className="text-patron-accent-text">
-                  {i.categoryName}
+                  {i.requiresSpecific && i.ingredientName ? i.ingredientName : i.categoryName}
                 </li>
               ))}
             </ul>

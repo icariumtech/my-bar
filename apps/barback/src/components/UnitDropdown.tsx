@@ -2,7 +2,7 @@ import { Select } from 'antd'
 
 // D-19: the fixed unit set — no free-text fallback anywhere in this
 // component.
-const UNIT_OPTIONS = ['oz', 'dash', 'splash', 'barspoon', 'muddled', 'part'].map((unit) => ({
+const UNIT_OPTIONS = ['oz', 'dash', 'splash', 'barspoon', 'muddled', 'part', 'tsp', 'tbsp', 'top'].map((unit) => ({
   value: unit,
   label: unit,
 }))

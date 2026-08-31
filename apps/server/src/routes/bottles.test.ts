@@ -8,6 +8,7 @@ import {
   buildExtractionPrompt,
   buildWebOnlyLookupPrompt,
   findCategoryMatch,
+  findIngredientMatch,
   resolveCategoryId,
   parseWebSearchToolBlocks,
   adjustConfidenceForWebVerification,
@@ -741,6 +742,22 @@ describe('findCategoryMatch', () => {
     const categoryRows = [{ id: '1', name: 'Rum' }]
     expect(findCategoryMatch('rum', categoryRows)).toEqual({ id: '1', name: 'Rum' })
     expect(findCategoryMatch('gin', categoryRows)).toBeUndefined()
+  })
+})
+
+describe('findIngredientMatch', () => {
+  it('matches case-insensitively by exact equality, not substring', () => {
+    const ingredientRows = [{ id: '1', name: 'Lillet Blanc' }]
+    expect(findIngredientMatch('lillet blanc', ingredientRows)).toEqual({ id: '1', name: 'Lillet Blanc' })
+    expect(findIngredientMatch('Lillet', ingredientRows)).toBeUndefined()
+  })
+
+  it('trims surrounding whitespace before comparing', () => {
+    const ingredientRows = [{ id: '1', name: 'Rittenhouse Rye' }]
+    expect(findIngredientMatch('  Rittenhouse Rye  ', ingredientRows)).toEqual({
+      id: '1',
+      name: 'Rittenhouse Rye',
+    })
   })
 })
 

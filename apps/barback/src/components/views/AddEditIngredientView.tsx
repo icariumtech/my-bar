@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Form, Input, Modal, Spin, Tag, Typography } from 'antd'
 import { CameraOutlined, DeleteOutlined } from '@ant-design/icons'
 import type { Ingredient, IngredientInput, RecognizeBottleOutput } from '@my-bar/shared'
-import { useCreateIngredient, useDeleteIngredient, useUpdateIngredient } from '../../api/useIngredients.js'
+import {
+  useCreateIngredient,
+  useDeleteIngredient,
+  useIngredients,
+  useUpdateIngredient,
+} from '../../api/useIngredients.js'
 import { useProcessProductPhoto } from '../../api/useProcessProductPhoto.js'
 import { convertAndRotatePhoto } from '../../utils/imageConversion.js'
 import { CategoryPicker } from '../pickers/CategoryPicker.js'
@@ -43,6 +48,13 @@ export interface AddEditIngredientViewProps {
   // Absent in edit mode (edit mode never carries a fresh scan) and in
   // manual add mode with no scan.
   webLookupResult?: RecognizeBottleOutput
+  // Quick 260826-ord: fires with the newly created Ingredient immediately
+  // after a successful create-mode submit — never on an update — right
+  // before the shared form.resetFields()/onBack() calls below. Added for
+  // AddEditRecipeView's full-screen recipe-ingredient-creation flow, which
+  // uses this to auto-resolve the triggering row's categoryId/ingredientId
+  // on return. Other callers (e.g. IngredientsTab) simply omit it.
+  onSaved?: (ingredient: Ingredient) => void
 }
 
 const nameRules = [
@@ -77,6 +89,7 @@ export function AddEditIngredientView({
   recognitionError,
   suggestedCategoryName,
   webLookupResult,
+  onSaved,
 }: AddEditIngredientViewProps) {
   const [form] = Form.useForm<IngredientInput>()
 
@@ -84,6 +97,11 @@ export function AddEditIngredientView({
   const updateIngredient = useUpdateIngredient()
   const deleteIngredient = useDeleteIngredient()
   const processProductPhoto = useProcessProductPhoto()
+  // Quick 260828-mem: non-blocking duplicate-name warning data source —
+  // dedupes against IngredientList.tsx's already-mounted useIngredients()
+  // call in most navigation flows rather than firing a genuinely new
+  // round-trip.
+  const { data: existingIngredients } = useIngredients()
 
   // Owner-requested: retaking the photo from edit mode. Tracked separately
   // from the form's `productPhoto` field (which it also updates, so Save
@@ -133,7 +151,8 @@ export function AddEditIngredientView({
         // structurally cannot flip it.
         await updateIngredient.mutateAsync({ id: ingredient.id, patch: values })
       } else {
-        await createIngredient.mutateAsync(values)
+        const created = await createIngredient.mutateAsync(values)
+        onSaved?.(created)
       }
       form.resetFields()
       onBack()
@@ -197,6 +216,23 @@ export function AddEditIngredientView({
     webLookupResult?.webSearchError,
     webLookupResult?.webResultsFound ?? false,
   )
+
+  // Quick 260828-mem: live, non-blocking duplicate-name warning — trimmed,
+  // case-insensitive match against every OTHER ingredient (excludes this
+  // record's own id in edit mode so an unchanged name never warns against
+  // itself). Mirrors bottles.ts's findCategoryMatch/findIngredientMatch
+  // trim().toLowerCase() convention, replicated client-side rather than
+  // importing server code.
+  const watchedName = Form.useWatch('name', form)
+  const trimmedWatchedName = watchedName?.trim()
+  const duplicateIngredient = trimmedWatchedName
+    ? (existingIngredients ?? []).find(
+        (i) =>
+          i.id !== ingredient?.id &&
+          i.name.trim().toLowerCase() === trimmedWatchedName.toLowerCase(),
+      )
+    : undefined
+  const duplicateIngredientName = duplicateIngredient?.name
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
@@ -262,6 +298,14 @@ export function AddEditIngredientView({
           <Form.Item name="name" label="Name" rules={nameRules}>
             <Input placeholder="Bombay Sapphire Gin" maxLength={200} />
           </Form.Item>
+          {duplicateIngredientName && (
+            <Typography.Text
+              type="warning"
+              style={{ display: 'block', marginTop: -12, marginBottom: 16 }}
+            >
+              An ingredient named &quot;{duplicateIngredientName}&quot; already exists
+            </Typography.Text>
+          )}
 
           <Form.Item name="categoryId" label="Category" rules={categoryRules}>
             <CategoryPicker suggestedText={suggestedCategoryName} />

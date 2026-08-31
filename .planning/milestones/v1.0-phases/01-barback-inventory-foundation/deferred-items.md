@@ -27,6 +27,5 @@ Out-of-scope discoveries logged during plan execution, per the executor's SCOPE 
 - **Suggested fix (not applied here):** Make the production `db` connection lazy (open on first
   use, e.g. behind a getter) instead of a module-level side effect, so importing a route file for
   its types/handlers in a test context never touches the real `data/my-bar.db` file at all.
-- **Status:** open — does not block 01-03 (verified passing on 3 of 3 re-runs during this plan's
-  execution); worth fixing before the phase's final gate if CI ever runs test files in parallel
-  by default.
+- **Status:** acknowledged
+- **Acknowledgment note:** Originally logged as "open — does not block 01-03 (verified passing on 3 of 3 re-runs during this plan's execution); worth fixing before the phase's final gate if CI ever runs test files in parallel by default." Acknowledged at milestone v1.1 close, 2026-08-31 — pre-existing tech debt from v1.0 (already tracked in STATE.md Deferred Items), non-blocking for v1.1 close; suggested fix (lazy db connection) still open.

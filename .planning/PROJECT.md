@@ -8,15 +8,17 @@ My Bar is a home bar management and ordering system for a personal home bar, use
 
 The inventory must be the single source of truth: at any moment, the Patron and Bartender screens must correctly show which drinks are makeable right now, and which are missing ingredients — this is what makes the whole system trustworthy.
 
-## Current Milestone: v1.1 AI Vision & Deploy
+## Current Milestone: v1.1 AI Vision & Deploy — SHIPPED 2026-08-31
 
-**Goal:** Ship containerized deployment, replace UPC scanning with AI photo-based bottle recognition, and add an MCP server so recipes and inventory can be managed via chat.
+**Goal:** Ship containerized deployment and replace UPC scanning with AI-verified photo-based bottle recognition, plus AI-assisted recipe creation.
 
-**Target features:**
-- Docker Containerization — single-container deploy (multi-stage Dockerfile + compose.yml, same-repo, modeled on the janus-console pattern)
+**Shipped features (Phases 5-8, 22/22 requirements complete):**
+- Docker Containerization — single-container deploy (multi-stage Dockerfile + compose.yml), live on production (Ubuntu VM on Proxmox via Dockge), GHCR CI/CD publish pipeline
 - AI Bottle Photo Recognition — photograph a bottle, Claude Vision identifies it and prefills the add-ingredient form, fully replacing UPC scanning
-- AI Bottle Web Lookup & Verification — Claude's native web-search tool cross-checks/enriches the label read in the same Vision call, fetches an official product photo, and never silently overrides a label read (side-by-side reconciliation UI) — Validated in Phase 8 (pulled into v1.1 per D-11)
-- MCP Server — standalone TypeScript MCP server delegating to the existing REST API, so recipes can be created from a link/pasted text/video and inventory can be managed via chat
+- AI Bottle Web Lookup & Verification — Claude's native web-search tool cross-checks/enriches the label read in the same Vision call, fetches an official product photo, never silently overrides a label read (side-by-side reconciliation UI), plus an owner-triggered backfill pass over existing inventory
+- AI Recipe Creation — owner can create a recipe via URL paste, photo (camera or library), or manual entry, with per-field confidence flagging and graceful fallback on any failure mode
+
+**Note:** The original v1.1 concept included a standalone MCP server (chat-driven recipe/inventory management). This was descoped during Phase 7 discussion in favor of in-app AI recipe creation (a more directly useful vertical slice) — see Roadmap Evolution log in STATE.md. MCP server remains a live idea in Requirements → Active for a future milestone.
 
 ## Requirements
 
@@ -32,14 +34,16 @@ The inventory must be the single source of truth: at any moment, the Patron and 
 
 - [x] Live shared inventory across all three interfaces via Socket.IO push + TanStack Query invalidation — inventory changes and order status changes propagate without manual refresh — Validated in Phase 3 (SYNC-01) and Phase 4 (SYNC-02)
 - [x] Containerized deployment: Dockerfile + docker compose file so the server (and all three built frontend bundles) run as a single container on the home server — Validated in Phase 5; deployed and confirmed live on the actual production target (Ubuntu VM on Proxmox) via 10/10 passing UAT tests, including a real container recreate persistence check and a real GHCR CI publish
+- [x] AI-assisted recipe import: owner can create a recipe via URL paste, photo (camera or library), or manual entry; Claude (structured extraction / Vision) returns a per-field-confidence prefill for review before saving, and every failure mode degrades to a dismissible alert with no lost form progress — Validated in Phase 7 (RECIPE-AI-01..05, 16/16 UAT passed, threats_open: 0)
+- [x] AI-assisted bottle photo recognition: owner photographs a bottle from their phone, Claude Vision identifies it (name, category, and other identifiable details) and prefills the add-ingredient form for review/confirmation before saving — replaces UPC barcode scanning — Validated in Phase 6 (BOTTLE-01..05)
+- [x] AI bottle web-lookup verification: Claude's native web-search tool cross-checks the label read against real product info in the same Vision call, shows a side-by-side reconciliation UI when they disagree (owner picks which value to keep, never a silent override), fetches an official product photo with SSRF guards, and offers an owner-triggered backfill pass over already-inventoried ingredients — Validated in Phase 8 (BOTTLE-WEB-01..06)
+- [x] Ingredient record field split: ABV/Volume-Size/Tasting-Notes/Notes as four distinct optional fields (replacing one combined note field), shared by both manual and AI-prefilled Add/Edit Ingredient forms, plus a source-honesty badge (web-verified vs. label-only) — Validated in Phase 8
 
 ### Active
 
-- [ ] AI-assisted bottle photo recognition: owner photographs a bottle from their phone, Claude Vision identifies it (name, category, and other identifiable details) and prefills the add-ingredient form for review/confirmation before saving — replaces UPC barcode scanning
 - [ ] AI-assisted patron recommendations: when a requested/desired drink can't be made, suggest a makeable alternative the patron would likely enjoy, using Claude API
 - [ ] AI-assisted substitution suggestions for the bartender/barback: when a recipe is missing an ingredient, suggest a reasonable substitution from what's in stock
-- [ ] AI-assisted recipe import: photograph or screenshot a recipe, Claude extracts structured recipe data (name, ingredients, steps) for user review/confirmation before saving
-- [ ] MCP server exposing the recipe/ingredient/category/glassware API to Claude Code (or any MCP client), so the owner can send a recipe link, pasted recipe, or YouTube video and have a recipe created, or add/edit ingredients, without opening the Barback UI
+- [ ] MCP server exposing the recipe/ingredient/category/glassware API to Claude Code (or any MCP client), so the owner can send a recipe link, pasted recipe, or YouTube video and have a recipe created, or add/edit ingredients, without opening the Barback UI — descoped from v1.1 Phase 7 in favor of in-app recipe creation; still a live idea for a future milestone
 
 ### Out of Scope
 
@@ -61,8 +65,15 @@ The inventory must be the single source of truth: at any moment, the Patron and 
 
 - Codebase: pnpm monorepo — `apps/server` (Fastify + Drizzle/better-sqlite3 + Socket.IO), `apps/barback`, `apps/patron`, `apps/bartender` (React 19 + Vite + antd, dark theme), `packages/shared` (Zod contracts). ~15,900 LOC TypeScript across 338 commits over 10 days (2026-08-09 → 2026-08-19).
 - All 31 v1 requirements shipped and verified across 5 phases (4 integer + 1 inserted urgent phase, 31 plans, 69 tasks).
-- Known tech debt: an intermittent WAL-lock race in `pnpm --filter server test` (parallel test workers sharing the production db-file's module-level `journal_mode` pragma) — non-blocking, documented in STATE.md Deferred Items, fix is to make `apps/server/src/db/client.ts`'s db connection lazy.
 - Two debug sessions from Phase 2 (recipe-save 400 on every save; stale makeable badge after stock toggle) were root-caused during Phase 2 and fixed in later gap-closure plans (02-07, 02-08) — confirmed still fixed in the shipped code at milestone close.
+
+### v1.1 Shipped State (2026-08-31)
+
+- Codebase: ~35,600 LOC TypeScript, up from ~15,900 at v1.0 — growth driven mostly by the three AI integration phases (bottle recognition, web-lookup verification, recipe creation) and their test suites.
+- All 22 v1.1 requirements shipped and verified across 4 phases (5, 6, 7, 8 — 15 plans, 36 tasks), 2026-08-20 → 2026-08-29.
+- Deployed live on production (Ubuntu VM on Proxmox via Dockge) with a working GHCR CI/CD publish pipeline.
+- Known tech debt carried forward: the v1.0 WAL-lock race in `pnpm --filter server test` (still open, documented below and in STATE.md Deferred Items) plus a new, pre-existing (not v1.1-caused) `staticBundleFreshness.test.ts` failure mode in worktrees with no built frontend `dist/` — both non-blocking, acknowledged at this milestone close.
+- One resolved debug session during v1.1 (`youtube-url-import-fails` — Readability found no article text on YouTube's JS-hydrated watch pages; fixed with a YouTube-specific description-extraction path, regression-tested) — see `.planning/debug/knowledge-base.md`.
 
 ## Constraints
 
@@ -79,8 +90,8 @@ The inventory must be the single source of truth: at any moment, the Patron and 
 | No user accounts/login | Home network, trusted friends/family, no commercial concerns | ✓ Good — kiosk-style access worked as intended, no friction reported |
 | Build recipe collection manually (no seeded dataset) | Owner wants a curated, personal recipe set rather than a generic imported database | ✓ Good — Validated in Phase 2 |
 | Camera-based UPC scanning in-browser, no dedicated scanner hardware | Avoids extra hardware purchase/setup; modern phone/tablet cameras handle this well | ⚠️ Revisit — superseded before build: most UPC databases with usable alcohol coverage are paid/rate-limited, so this was replaced with AI photo-based bottle recognition instead of ever being built |
-| AI photo-based bottle recognition (Claude Vision) replaces UPC scanning for adding inventory | UPC database coverage for alcohol is poor and mostly paywalled; Claude Vision needs no third-party database and the app already uses Claude for recipe-photo parsing, so this reuses an established pattern | — Pending (planned for v1.x) |
-| Claude API for all AI features | Chosen provider for recommendations, substitutions, recipe photo/screenshot parsing, and bottle-photo recognition | — Pending (deferred to v1.x, not built in v1.0) |
+| AI photo-based bottle recognition (Claude Vision) replaces UPC scanning for adding inventory | UPC database coverage for alcohol is poor and mostly paywalled; Claude Vision needs no third-party database and the app already uses Claude for recipe-photo parsing, so this reuses an established pattern | ✓ Good — Validated in Phase 6, extended with web-search verification in Phase 8 |
+| Claude API for all AI features | Chosen provider for recommendations, substitutions, recipe photo/screenshot parsing, and bottle-photo recognition | ✓ Good — bottle recognition (Phase 6), web-lookup verification (Phase 8), and recipe extraction (Phase 7) all shipped on Claude Sonnet 5 |
 | Local home server deployment | No need for internet dependency on core features; keeps data private and on-premises | ✓ Good — no internet dependency for any core v1.0 feature |
 | Patron order flow supports both browsing-only and full order submission to bartender queue | Owner wants flexibility — sometimes just look up a drink, sometimes place a real order | ✓ Good — Validated in Phase 4 |
 | Recipe ingredient lines can lock to one specific, non-substitutable ingredient (not just a category) | Booze categories are naturally substitutable, but mixers like lemon vs. lime juice are not — a plain category match was too coarse | ✓ Good — Validated in Phase 2.1, tri-state (green/yellow/red) makeable status works as intended |
@@ -91,6 +102,12 @@ The inventory must be the single source of truth: at any moment, the Patron and 
 | `docker-entrypoint.sh` auto-runs `drizzle-kit push --force` on container start, but only when the database has zero tables | A fresh `docker compose up -d` created an empty SQLite file but never initialized its schema — every query failed ("Couldn't load inventory"). Scoped strictly to the empty-DB case so it never risks altering/losing data on an already-initialized deployment; schema evolution on existing data stays a manual step, same as local dev | ✓ Good — fixed and confirmed working live; new image self-initializes on a genuinely fresh deploy |
 | CI test-server sockets bind explicitly to `host: '127.0.0.1'` | `app.listen({ port: 0 })` with no host can bind IPv6-only on a GitHub Actions runner while the test client hardcodes `127.0.0.1`, hanging past any hook timeout instead of failing fast — root cause of the first two failed CI runs | ✓ Good — fixed, CI green since |
 | Production deploy target is an Ubuntu VM on Proxmox, not a Raspberry Pi | User corrected this directly after Phase 5 shipped; earlier planning docs used "Pi" as shorthand from the janus-console pattern this phase was modeled on | ✓ Confirmed — no ARM/cross-compile handling needed, matches the single-arch amd64 image already built |
+| Recipe extraction carries per-field confidence flags (not one overall banner) so owner review can be targeted at the specific fields Claude was unsure about | A single banner forces the owner to re-check every field; per-field flags (amber border/row tint, cleared on edit) point directly at what needs a second look | ✓ Good — Validated in Phase 7, reused across both URL and photo extraction paths |
+| Import from URL / Scan Photo are Popover-triggered actions on the existing Add Recipe form, never a Modal | Keeps the extraction flow inline with manual entry rather than a separate modal workflow; matches Phase 6's bottle-recognition UX precedent | ✓ Good — Validated in Phase 7 |
+| Server-side SSRF-safe fetch (private/reserved-range blocking, per-redirect-hop re-validation, streaming size cap) guards the owner-supplied recipe URL before it's ever fetched | The URL-extraction endpoint makes an outbound request on the server's behalf from arbitrary owner input — a classic SSRF surface that needed hardening, not just a happy-path fetch | ✓ Good — Validated in Phase 7, threats_open: 0 |
+| Bottle web-lookup uses Claude's native `web_search_20250305` tool in the same Vision API call, rather than a separate lookup step/service | One call keeps label-read and web-verification atomic (same request, same model turn) instead of orchestrating two round-trips and reconciling their results client-side | ✓ Good — Validated in Phase 8 |
+| Web-lookup disagreements are surfaced via a side-by-side reconciliation UI (owner picks label vs. web value per field) rather than auto-preferring either source | Label read and web search can each be wrong in different ways (blurry label vs. a wrong product match); the owner has ground truth (they're holding the bottle) and should never have a value silently overridden | ✓ Good — Validated in Phase 8, D-01 "never silent override" held through both the scan flow and the backfill pass |
+| Ingredient combined note field split into ABV / Volume-Size / Tasting Notes / Notes, shared by manual and AI-prefilled forms | The web-lookup and label-read pipelines return distinct structured fields (ABV, volume, tasting notes); cramming them into one free-text note field would lose the structure the AI extraction already provides | ✓ Good — Validated in Phase 8, additive-only migration, legacy `note` field left untouched |
 
 ## Evolution
 
@@ -110,4 +127,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-08-21 after Phase 5*
+*Last updated: 2026-08-31 after v1.1 milestone*

@@ -81,7 +81,7 @@ const productPhotoCropExtractionFormat = zodOutputFormat(productPhotoCropExtract
 // degrades to undefined rather than throwing, matching this phase's D-03
 // graceful-degradation contract — the caller decides whether "no structured
 // output" is a hard failure (scan) or a soft "nothing found" (backfill).
-function parseStructuredOutput<T>(
+export function parseStructuredOutput<T>(
   content: Array<{ type: string; [key: string]: unknown }>,
   format: { parse: (text: string) => T },
   logger?: { warn: (obj: unknown, msg?: string) => void },
@@ -109,6 +109,21 @@ export function findCategoryMatch(
 ): { id: string; name: string } | undefined {
   const normalized = guess.trim().toLowerCase()
   return categoryRows.find((c) => c.name.toLowerCase() === normalized)
+}
+
+// Quick task 260826-uw4: mirrors findCategoryMatch's exact-match semantics
+// (case-insensitive, trimmed, no fuzzy/substring matching) — a wrong match
+// to an unrelated bottle is worse than none, which safely falls back to
+// "not in inventory". Generic (rather than the concrete `{id,name}` shape
+// findCategoryMatch uses) so recipes.ts's mapExtractionToPrefill can pass
+// rows that also carry categoryId/categoryName without a second,
+// near-duplicate matching function.
+export function findIngredientMatch<T extends { name: string }>(
+  guess: string,
+  ingredientRows: T[],
+): T | undefined {
+  const normalized = guess.trim().toLowerCase()
+  return ingredientRows.find((i) => i.name.toLowerCase() === normalized)
 }
 
 // D-10: sanitizes Claude's raw category guess to match categoryInput's

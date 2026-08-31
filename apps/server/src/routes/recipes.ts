@@ -1,9 +1,21 @@
 import type { FastifyPluginAsync, FastifyPluginOptions } from 'fastify'
 import type { ZodTypeProvider } from '@fastify/type-provider-zod'
+import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod'
 import { asc, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import type { Recipe, RecipeIngredient } from '@my-bar/shared'
-import { recipe, recipeInput, recipePatch, TAG_GROUP_ORDER } from '@my-bar/shared'
+import type { Recipe, RecipeIngredient, RecipeExtraction, RecipeExtractionResponse } from '@my-bar/shared'
+import {
+  extractRecipeFromPhotoInput,
+  extractRecipeFromTextInput,
+  extractRecipeFromUrlInput,
+  recipe,
+  recipeExtraction,
+  recipeExtractionResponse,
+  recipeInput,
+  recipePatch,
+  RECIPE_EXTRACTION_LOW_CONFIDENCE_THRESHOLD,
+  TAG_GROUP_ORDER,
+} from '@my-bar/shared'
 import { db as defaultDb } from '../db/client.js'
 import {
   categories,
@@ -15,6 +27,16 @@ import {
   tags,
 } from '../db/schema.js'
 import { computeMakeable } from '../services/makeableEngine.js'
+import { getAnthropicClient } from '../anthropic.js'
+import { fetchUrlSafe } from '../utils/ssrfValidation.js'
+import { extractRecipeTextFromHtml } from '../utils/htmlToText.js'
+import {
+  findCategoryMatch,
+  findIngredientMatch,
+  parseStructuredOutput,
+  sanitizeCategoryName,
+  type AnthropicVisionClient,
+} from './bottles.js'
 
 interface RecipesRoutesOptions extends FastifyPluginOptions {
   // Injection point for tests (src/routes/recipes.test.ts) so the route can
@@ -22,6 +44,263 @@ interface RecipesRoutesOptions extends FastifyPluginOptions {
   // production database — the plugin still defaults to the real db in
   // normal server bootstrap.
   db?: typeof defaultDb
+  // Injection point for tests — same pattern as bottles.ts's
+  // BottlesRoutesOptions. Defaults to the real lazily-resolved Anthropic
+  // client, never resolved at plugin-registration time (only inside the
+  // extract-from-url handler below).
+  anthropicClient?: AnthropicVisionClient
+}
+
+// Reused zodOutputFormat object — built once, same rationale as bottles.ts's
+// bottleRecognitionExtractionFormat (the same `.parse()` function used to
+// build output_config.format at request time is reused to manually parse
+// the response's text block afterward — messages.create() never
+// auto-populates parsed_output).
+const recipeExtractionFormat = zodOutputFormat(recipeExtraction)
+
+// RECIPE-AI-02/RECIPE-AI-03: instructs Claude to extract every recipe field
+// this phase's schema carries, self-report per-field confidence, and follow
+// the two planner assumptions this plan's must_haves record (resolving
+// 07-UI-SPEC.md's open items): a compound/ambiguous ingredient line becomes
+// ONE extracted ingredient (never split), and a multi-recipe source yields
+// only the first/primary recipe (D-08). Reuses the existing-category-name
+// reuse convention from bottles.ts's buildExtractionPrompt (D-09) so an
+// exact-fit category is named verbatim rather than invented fresh.
+export function buildRecipeExtractionPrompt(existingCategoryNames: string[]): string {
+  const base =
+    'Extract a cocktail recipe from the following source. Identify the recipe name, every ' +
+    'ingredient line (as a free-text spirit/ingredient category, a quantity, and a unit from this ' +
+    'exact set: oz, dash, splash, barspoon, muddled, part, tsp, tbsp, top), the method as an ordered ' +
+    'list of step strings, and — if present — the glassware name, garnish, and a short description.\n\n' +
+    'Self-report a confidence score from 0.0 to 1.0 for the name (nameConfidence), for the whole ' +
+    'method array as a single score (methodConfidence — one score for all steps together, not one ' +
+    'per step), for the garnish if present (garnishConfidence), and per-ingredient (confidence on ' +
+    'each ingredient object). Use a lower score whenever the source is ambiguous, blurry, ' +
+    'handwritten, or otherwise hard to read — there is no separate handling for handwritten ' +
+    'sources beyond this confidence signal, so score honestly rather than guessing confidently. ' +
+    'Using unit "top" is not by itself a reason to lower an ingredient\'s confidence score: ' +
+    'per-ingredient confidence should reflect how certain you are about WHICH ingredient is named, ' +
+    'not whether the line has a discrete measured quantity. A "top" line naming an unambiguous, ' +
+    'clearly-identified ingredient should receive the same confidence as any other clearly-named ' +
+    'ingredient.\n\n' +
+    'If a single source ingredient line is compound or ambiguous (e.g. lists more than one ' +
+    'ingredient on the same line, or uses an unclear measurement), extract it as exactly ONE ' +
+    'ingredient object — pick the single most likely reading and lower that ingredient\'s own ' +
+    'confidence rather than splitting the line into multiple ingredients.\n\n' +
+    'For each ingredient line, also decide whether the line names ONLY a bare base-spirit or ' +
+    'liquor-category term with no further qualifier — for example "Gin", "Vodka", "Rum", "Tequila", ' +
+    '"Bourbon", "Rye", "Scotch", "Whiskey", "Sweet Vermouth", "Dry Vermouth", or "Triple Sec" with ' +
+    'nothing more specific named. When, and only when, a line is exactly one of these bare spirit or ' +
+    'category terms, leave ingredientName entirely absent — these stay category-only, exactly as the ' +
+    'source line names them. For every other line — syrups, juices, bitters, liqueurs named ' +
+    'specifically, mixers such as soda water or tonic water, egg white or egg yolk, and any named or ' +
+    'branded product — always set ingredientName to that line\'s name exactly as written on the ' +
+    'source, even when it reads like an everyday pantry or prep item rather than a distinctive brand ' +
+    'name. Never omit ingredientName just because an item seems ordinary — only a bare base-spirit or ' +
+    'category term (as described above) should ever have ingredientName left absent.\n\n' +
+    'If the source unit does not exactly match one of the allowed units (oz, dash, splash, ' +
+    'barspoon, muddled, part, tsp, tbsp, top), map it to the closest allowed unit and set ' +
+    'unitIsInexactMapping to true for that ingredient (e.g. "1/4 cup" mapped to oz). tsp and tbsp ' +
+    'are exact, first-class allowed units in their own right: when the source literally says ' +
+    '"tsp"/"teaspoon" or "tbsp"/"tablespoon", use that unit directly and leave unitIsInexactMapping ' +
+    'false — only force-map a genuinely different unit (e.g. "1/4 cup") to the closest allowed unit ' +
+    'with unitIsInexactMapping set to true. Use unit "top" for a line meaning "fill to the top" or ' +
+    '"top with" an ingredient that has no discrete measured amount (e.g. "top with Prosecco", "fill ' +
+    'with soda water"), and always pair a "top" line with quantity exactly "1" — never any other ' +
+    'number or fraction, since "top" has no real measured quantity to report.\n\n' +
+    'If the source contains more than one distinct recipe, extract only the first/primary recipe — ' +
+    'never merge multiple recipes together.'
+
+  if (existingCategoryNames.length === 0) {
+    return base
+  }
+
+  return (
+    base +
+    `\n\nExisting ingredient categories already in use: ${existingCategoryNames.join(', ')}. If an ` +
+    'ingredient genuinely fits one of these exactly, reuse that exact name verbatim rather than ' +
+    'inventing a new, more specific name.'
+  )
+}
+
+// The single Claude call site for both extraction entry points (URL text
+// this plan, photo vision Plan 07-02) — `content` is either a text block
+// (URL path, the Readability-extracted article text) or an image block
+// (photo path, base64 JPEG), always followed by the instruction prompt as a
+// second text block. Mirrors bottles.ts's extractBottleViaVisionAndWeb
+// call shape exactly (messages.create() + output_config.format, never
+// messages.parse() — see AnthropicVisionClient's rationale in bottles.ts).
+export async function extractRecipeViaVision(
+  client: AnthropicVisionClient,
+  content: { type: 'text'; text: string } | { type: 'image'; base64: string },
+  existingCategoryNames: string[],
+  logger?: { warn: (obj: unknown, msg?: string) => void },
+): Promise<RecipeExtraction | undefined> {
+  const prompt = buildRecipeExtractionPrompt(existingCategoryNames)
+
+  const sourceBlock =
+    content.type === 'text'
+      ? ({ type: 'text' as const, text: content.text })
+      : ({
+          type: 'image' as const,
+          source: { type: 'base64' as const, media_type: 'image/jpeg' as const, data: content.base64 },
+        })
+
+  const response = await client.messages.create({
+    model: 'claude-sonnet-5',
+    max_tokens: 2048,
+    output_config: {
+      effort: 'medium',
+      format: recipeExtractionFormat,
+    },
+    messages: [
+      {
+        role: 'user',
+        content: [sourceBlock, { type: 'text', text: prompt }],
+      },
+    ],
+  })
+
+  if (response.stop_reason === 'refusal') return undefined
+  return parseStructuredOutput(response.content, recipeExtractionFormat, logger)
+}
+
+// Quick task 260827-p93: replaces and substantially narrows 260827-n4d's
+// GENERIC_INGREDIENT_DENYLIST, which wrongly exempted syrups/juices/mixers
+// (Simple Syrup, Lemon Juice, etc.) from ever being matched or flagged
+// missing. The owner's actual rule (260827-p93-CONTEXT.md): extraction
+// should ALWAYS attempt to map a line to a specific ingredient, with exactly
+// ONE narrow exception — a line naming ONLY a bare base-spirit/liquor-
+// category term (several of which, e.g. Bourbon/Rye, are literal category
+// names in this app's own inventory, so a bare mention has nothing more
+// specific to extract). This is the one deterministic server-side backstop
+// for that narrow exception, always suppressing suggestedIngredientName for
+// these terms regardless of what Claude's raw extraction output says — it
+// does NOT block a genuine match against existingIngredients
+// (findIngredientMatch runs first, unaffected); it only gates the miss-path
+// suggestedIngredientName assignment below. Small, explicit list with
+// exact/near-exact matching, not a fuzzy classifier — mirrors
+// findCategoryMatch/findIngredientMatch's own conservative exact-match
+// convention.
+const BASE_SPIRIT_DENYLIST = new Set([
+  'gin',
+  'vodka',
+  'rum',
+  'tequila',
+  'bourbon',
+  'rye',
+  'scotch',
+  'whiskey',
+  'whisky',
+  'sweet vermouth',
+  'dry vermouth',
+  'triple sec',
+  'mezcal',
+  'brandy',
+  'cognac',
+])
+
+// Trim + lowercase normalization, matching findCategoryMatch/
+// findIngredientMatch's own comparison convention.
+export function isBaseSpiritTerm(name: string): boolean {
+  return BASE_SPIRIT_DENYLIST.has(name.trim().toLowerCase())
+}
+
+// Maps Claude's raw extraction onto the form-ready prefill + per-field
+// lowConfidenceFields list this plan's must_haves define. Reuses
+// findCategoryMatch/sanitizeCategoryName from bottles.ts (D-09/D-10) rather
+// than duplicating category-matching logic. Glassware matching is a local
+// exact-case-insensitive .find() — D-05 deliberately does NOT extend the
+// same suggest-and-confirm pattern category gets to glassware, so an
+// unmatched guess is simply omitted with no suggested-name field at all.
+export function mapExtractionToPrefill(
+  extraction: RecipeExtraction,
+  existingCategories: { id: string; name: string }[],
+  existingGlassware: { id: string; name: string }[],
+  existingIngredients: { id: string; name: string; categoryId: string; categoryName: string }[],
+): RecipeExtractionResponse {
+  const lowConfidenceFields: string[] = []
+
+  if (extraction.nameConfidence < RECIPE_EXTRACTION_LOW_CONFIDENCE_THRESHOLD) {
+    lowConfidenceFields.push('name')
+  }
+
+  // 07-UI-SPEC.md's "Empty method steps" resolution: an empty method array
+  // is a field-level low-confidence flag, not a total extraction failure.
+  if (
+    extraction.methodConfidence < RECIPE_EXTRACTION_LOW_CONFIDENCE_THRESHOLD ||
+    extraction.method.length === 0
+  ) {
+    lowConfidenceFields.push('method')
+  }
+
+  if (
+    extraction.garnishConfidence !== undefined &&
+    extraction.garnishConfidence < RECIPE_EXTRACTION_LOW_CONFIDENCE_THRESHOLD
+  ) {
+    lowConfidenceFields.push('garnish')
+  }
+
+  const ingredients = extraction.ingredients.map((ing, index) => {
+    const categoryMatch = findCategoryMatch(ing.categoryName, existingCategories)
+
+    if (ing.confidence < RECIPE_EXTRACTION_LOW_CONFIDENCE_THRESHOLD) {
+      lowConfidenceFields.push(`ingredients.${index}`)
+    }
+    // A matched/unmatched category is NOT itself a confidence flag (that is
+    // CategoryPicker's own suggested-text mechanism) — only the ingredient
+    // line's own confidence and unit-mapping quality are flagged here.
+    if (ing.unitIsInexactMapping) {
+      lowConfidenceFields.push(`ingredients.${index}.unit`)
+    }
+
+    // Quick task 260826-uw4: a specific-product guess (only present when
+    // Claude judged the line as naming one specific, identifiable bottled
+    // product — buildRecipeExtractionPrompt above) is matched against
+    // existingIngredients, scoped to ALL ingredients (not the line's own
+    // matched category) — same exact-match-only rationale as
+    // findCategoryMatch. A category/ingredient match failure is still never
+    // itself a confidence flag (comment above, unchanged).
+    const ingredientNameGuess = ing.ingredientName?.trim()
+    const ingredientMatch = ingredientNameGuess
+      ? findIngredientMatch(ingredientNameGuess, existingIngredients)
+      : undefined
+
+    return {
+      ...(ingredientMatch
+        ? { categoryId: ingredientMatch.categoryId }
+        : categoryMatch
+          ? { categoryId: categoryMatch.id }
+          : {}),
+      suggestedCategoryName: ingredientMatch
+        ? ingredientMatch.categoryName
+        : categoryMatch
+          ? categoryMatch.name
+          : sanitizeCategoryName(ing.categoryName),
+      ...(ingredientMatch
+        ? { ingredientId: ingredientMatch.id, requiresSpecific: true }
+        : ingredientNameGuess && !isBaseSpiritTerm(ingredientNameGuess)
+          ? { suggestedIngredientName: ingredientNameGuess.slice(0, 200) }
+          : {}),
+      quantity: ing.quantity,
+      unit: ing.unit,
+    }
+  })
+
+  const glasswareMatch = extraction.glasswareName
+    ? existingGlassware.find((g) => g.name.trim().toLowerCase() === extraction.glasswareName!.trim().toLowerCase())
+    : undefined
+
+  const prefill: RecipeExtractionResponse['prefill'] = {
+    name: extraction.name,
+    ingredients,
+    method: extraction.method,
+    ...(glasswareMatch ? { glasswareId: glasswareMatch.id } : {}),
+    ...(extraction.garnish !== undefined ? { garnish: extraction.garnish } : {}),
+    ...(extraction.description !== undefined ? { description: extraction.description } : {}),
+  }
+
+  return { prefill, lowConfidenceFields }
 }
 
 /**
@@ -454,6 +733,218 @@ export const recipesRoutes: FastifyPluginAsync<RecipesRoutesOptions> = async (ap
       app.io?.emit('recipe:updated', { recipeId: id })
 
       return reply.status(204).send()
+    },
+  )
+
+  // RECIPE-AI-02: POST /api/recipes/extract-from-url — this phase's tracer
+  // slice. SSRF-safe fetch (ssrfValidation.ts) -> Readability HTML-to-text
+  // (htmlToText.ts) -> Claude structured extraction
+  // (extractRecipeViaVision) -> form-ready prefill (mapExtractionToPrefill),
+  // proven end-to-end before any frontend work (Plan 07-04) depends on this
+  // response shape. Every failure mode (SSRF-blocked, fetch failure, no
+  // article found, Claude refusal/parse failure) degrades to the SAME
+  // generic 500 — never a distinct, more-detailed error path — matching
+  // bottles.ts's T-06-03 convention exactly (T-07-04).
+  app.withTypeProvider<ZodTypeProvider>().post(
+    '/extract-from-url',
+    {
+      schema: {
+        body: extractRecipeFromUrlInput,
+        response: {
+          200: recipeExtractionResponse,
+          400: z.object({ error: z.string() }),
+          500: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (request, reply) => {
+      // Resolved lazily, first line of the handler — never at plugin
+      // registration time (D-40, matches bottles.ts's /recognize handler).
+      const anthropicClient = (opts.anthropicClient ?? getAnthropicClient()) as AnthropicVisionClient
+
+      try {
+        const html = await fetchUrlSafe(request.body.url, app.log)
+        if (!html) {
+          throw new Error('recipe_url_fetch_failed')
+        }
+
+        const articleText = extractRecipeTextFromHtml(html, request.body.url, app.log)
+        if (!articleText) {
+          throw new Error('recipe_no_article_found')
+        }
+
+        const existingCategories = db.select().from(categories).all()
+        const existingGlassware = db.select().from(glassware).all()
+        // Quick task 260826-uw4: fetches ingredients joined to their
+        // category so mapExtractionToPrefill can resolve a specific-product
+        // ingredientName guess against real inventory — mirrors loadRecipe's
+        // ingredientRows join above.
+        const existingIngredients = db
+          .select({
+            id: ingredients.id,
+            name: ingredients.name,
+            categoryId: ingredients.categoryId,
+            categoryName: categories.name,
+          })
+          .from(ingredients)
+          .innerJoin(categories, eq(ingredients.categoryId, categories.id))
+          .all()
+
+        const extraction = await extractRecipeViaVision(
+          anthropicClient,
+          { type: 'text', text: articleText },
+          existingCategories.map((c) => c.name),
+          app.log,
+        )
+        if (!extraction) {
+          throw new Error('recipe_extraction_failed')
+        }
+
+        return reply
+          .status(200)
+          .send(mapExtractionToPrefill(extraction, existingCategories, existingGlassware, existingIngredients))
+      } catch (err) {
+        // T-07-04/T-06-03 precedent: never include the underlying
+        // fetch/parse/SDK error message in the response body.
+        app.log.error(err)
+        return reply.status(500).send({ error: 'Recipe extraction failed' })
+      }
+    },
+  )
+
+  // RECIPE-AI-03: POST /api/recipes/extract-from-photo — the photo-based
+  // sibling of /extract-from-url. Reuses extractRecipeViaVision()/
+  // mapExtractionToPrefill()/buildRecipeExtractionPrompt() unchanged (no
+  // fetch, no HTML-to-text step) with an `{ type: 'image', base64 }` content
+  // block instead of a text block. Mirrors bottles.ts's `/recognize` route's
+  // bodyLimit + extractRecipeFromPhotoInput's `.max(8_000_000)` double-bound
+  // (T-07-05) and the SAME generic-500-on-any-failure convention
+  // /extract-from-url uses (T-07-04 reused).
+  app.withTypeProvider<ZodTypeProvider>().post(
+    '/extract-from-photo',
+    {
+      // T-07-05: bodyLimit rejects an oversized base64 body with 413 before
+      // Zod validation or any Claude Vision call ever runs. The
+      // extractRecipeFromPhotoInput .max(8_000_000) bound is
+      // defense-in-depth, matching bottles.ts's /recognize double-bound.
+      bodyLimit: 5_242_880,
+      schema: {
+        body: extractRecipeFromPhotoInput,
+        response: {
+          200: recipeExtractionResponse,
+          400: z.object({ error: z.string() }),
+          500: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (request, reply) => {
+      // Resolved lazily, first line of the handler — never at plugin
+      // registration time (D-40, matches /extract-from-url above).
+      const anthropicClient = (opts.anthropicClient ?? getAnthropicClient()) as AnthropicVisionClient
+
+      try {
+        const existingCategories = db.select().from(categories).all()
+        const existingGlassware = db.select().from(glassware).all()
+        // Quick task 260826-uw4: same ingredient-join query as
+        // /extract-from-url above.
+        const existingIngredients = db
+          .select({
+            id: ingredients.id,
+            name: ingredients.name,
+            categoryId: ingredients.categoryId,
+            categoryName: categories.name,
+          })
+          .from(ingredients)
+          .innerJoin(categories, eq(ingredients.categoryId, categories.id))
+          .all()
+
+        const extraction = await extractRecipeViaVision(
+          anthropicClient,
+          { type: 'image', base64: request.body.photo },
+          existingCategories.map((c) => c.name),
+          app.log,
+        )
+        if (!extraction) {
+          throw new Error('recipe_extraction_failed')
+        }
+
+        return reply
+          .status(200)
+          .send(mapExtractionToPrefill(extraction, existingCategories, existingGlassware, existingIngredients))
+      } catch (err) {
+        // T-07-04 reused: never include the underlying SDK error
+        // message/stack in the response body — same generic-500 convention
+        // /extract-from-url and bottles.ts's T-06-03 already use.
+        app.log.error(err)
+        return reply.status(500).send({ error: 'Recipe extraction failed' })
+      }
+    },
+  )
+
+  // RECIPE-AI-04/RECIPE-AI-05 (quick 260826-kzq): POST
+  // /api/recipes/extract-from-text — the pasted-text sibling of
+  // /extract-from-url. Owner-pasted text (most commonly a YouTube video
+  // description, per the youtube-url-import-fails debug item) skips the
+  // fetch+Readability step entirely and goes straight into the SAME
+  // extractRecipeViaVision()/mapExtractionToPrefill() pipeline the URL/photo
+  // routes already call — no bodyLimit override needed since
+  // extractRecipeFromTextInput's `.max(20_000)` bound is far under Fastify's
+  // default 1 MB body limit. Same generic-500-on-any-failure convention
+  // (T-07-04 reused) as both sibling routes.
+  app.withTypeProvider<ZodTypeProvider>().post(
+    '/extract-from-text',
+    {
+      schema: {
+        body: extractRecipeFromTextInput,
+        response: {
+          200: recipeExtractionResponse,
+          400: z.object({ error: z.string() }),
+          500: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (request, reply) => {
+      // Resolved lazily, first line of the handler — never at plugin
+      // registration time (D-40, matches /extract-from-url and
+      // /extract-from-photo above).
+      const anthropicClient = (opts.anthropicClient ?? getAnthropicClient()) as AnthropicVisionClient
+
+      try {
+        const existingCategories = db.select().from(categories).all()
+        const existingGlassware = db.select().from(glassware).all()
+        // Quick task 260826-uw4: same ingredient-join query as
+        // /extract-from-url above.
+        const existingIngredients = db
+          .select({
+            id: ingredients.id,
+            name: ingredients.name,
+            categoryId: ingredients.categoryId,
+            categoryName: categories.name,
+          })
+          .from(ingredients)
+          .innerJoin(categories, eq(ingredients.categoryId, categories.id))
+          .all()
+
+        const extraction = await extractRecipeViaVision(
+          anthropicClient,
+          { type: 'text', text: request.body.text },
+          existingCategories.map((c) => c.name),
+          app.log,
+        )
+        if (!extraction) {
+          throw new Error('recipe_extraction_failed')
+        }
+
+        return reply
+          .status(200)
+          .send(mapExtractionToPrefill(extraction, existingCategories, existingGlassware, existingIngredients))
+      } catch (err) {
+        // T-07-04 reused: never include the underlying SDK error
+        // message/stack in the response body — same generic-500 convention
+        // /extract-from-url and /extract-from-photo already use.
+        app.log.error(err)
+        return reply.status(500).send({ error: 'Recipe extraction failed' })
+      }
     },
   )
 }

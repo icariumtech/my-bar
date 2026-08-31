@@ -1,39 +1,49 @@
 ---
 phase: 05-docker-containerization
 verified: 2026-08-20T12:30:00Z
-status: human_needed
+status: passed
 score: 18/18 must-haves verified
 behavior_unverified: 0
 overrides_applied: 0
 re_verification: false
 human_verification:
+
   - test: "docker compose build && docker compose up -d"
     expected: "Single container named 'app' reaches 'healthy' state within 60 seconds, serving Patron/Bartender/Barback/API/Socket.IO on localhost:3000"
     why_human: "Docker CLI not available in verification sandbox; must be run on a machine with Docker installed"
+
   - test: "curl http://localhost:3000/health"
     expected: "Returns 200 with { status: 'ok', timestamp: '<ISO-8601-string>' }"
     why_human: "Docker CLI required to run container; curl requires live service"
+
   - test: "curl -s http://localhost:3000/patron/ http://localhost:3000/bartender/ http://localhost:3000/barback/"
     expected: "All three screens return 200 and serve HTML from the built Vite SPA bundles"
     why_human: "Docker CLI required to run container"
+
   - test: "curl -s http://localhost:3000/api/ingredients"
     expected: "Returns 200 with a JSON array of ingredients"
     why_human: "Docker CLI required to run container and verify API connectivity"
+
   - test: "Create a test category via POST to /api/categories, then docker compose down && docker compose up -d, then verify category persists via GET /api/categories"
     expected: "Test data survives a full container recreate cycle"
     why_human: "Docker CLI required; tests the ./data bind-mount persistence guarantee"
+
   - test: "docker run --rm ghcr.io/icariumtech/my-bar:latest printenv | grep ANTHROPIC_API_KEY"
     expected: "Empty output (ANTHROPIC_API_KEY not present in baked environment)"
     why_human: "Docker CLI required to pull and inspect image environment"
+
   - test: "Watch GitHub Actions: push a commit to main and observe the workflow trigger"
     expected: "docker-publish.yml's 'test' job runs first; once tests pass, 'build-and-push' job publishes to ghcr.io/icariumtech/my-bar:latest"
     why_human: "Requires a real GitHub push to main; cannot be tested in offline verification"
+
   - test: "Create a pull request and observe the workflow"
     expected: "docker-publish.yml's 'test' job runs; 'build-and-push' job builds but does not push/authenticate (no GHCR login step executes)"
     why_human: "Requires a real GitHub PR; cannot be tested in offline verification"
+
   - test: "On the Pi (or any deployment target), run: docker compose pull && docker compose up -d"
     expected: "Container pulls the published image from ghcr.io and starts; all three screens are accessible at http://<pi-ip>:3000/patron/, etc."
     why_human: "Real-world deployment test; requires a target machine with Docker"
+
   - test: "Verify README.md claim that the image is public on GHCR"
     expected: "GHCR package settings show visibility set to Public; docker pull succeeds without authentication"
     why_human: "GHCR visibility is manually configured outside this repo; verify it's set to Public after first CI publish"
@@ -130,26 +140,31 @@ All four prohibitions are respected:
 ### Artifact-Level Verification
 
 #### Dockerfile
+
 - **Exists:** ✓
 - **Substantive:** ✓ (Multi-stage, layer-cache-friendly manifest copy, pnpm-r build, pnpm prune --prod, wholesale COPY preserves symlinks)
 - **Wired:** ✓ (Runtime CMD calls apps/server/dist/index.js which exists after build; pnpm -r build successfully produces all dist/ directories)
 
 #### compose.yml
+
 - **Exists:** ✓
 - **Substantive:** ✓ (Single service definition with image/build/restart/ports/env_file/volumes/healthcheck)
 - **Wired:** ✓ (Service name "app" referenced correctly; image path ghcr.io/icariumtech/my-bar:latest is correct; healthcheck target /health endpoint exists and passes test)
 
 #### .env.example
+
 - **Exists:** ✓
 - **Substantive:** ✓ (Four variables documented with comments and placeholder values; no real secrets)
 - **Wired:** ✓ (Same four variables documented in README.md Environment Variables table)
 
 #### README.md
+
 - **Exists:** ✓
 - **Substantive:** ✓ (Six complete sections with copy-paste commands, tables, links, and troubleshooting detail)
 - **Wired:** ✓ (Links to console.anthropic.com; references .env.example; documents docker compose pull && docker compose up -d command that matches compose.yml structure)
 
 #### .github/workflows/docker-publish.yml
+
 - **Exists:** ✓
 - **Substantive:** ✓ (Two jobs with correct structure; test job installs/builds/tests; build-and-push job has permissions scoping, login gating, push gating)
 - **Wired:** ✓ (build-and-push needs: test creates dependency; pnpm versions match between workflow and Dockerfile; test step runs pnpm -r build which typehecks via tsc)
@@ -194,6 +209,7 @@ All six Docker Containerization requirements are satisfied:
 **Debt markers:** No TBD/FIXME/XXX found in modified files.
 
 **Secret presence:** 
+
 - .env.example contains placeholder value (your_api_key_here), never a real secret — ✓ VERIFIED
 - Dockerfile never bakes ANTHROPIC_API_KEY via ENV or ARG (verified: `grep -qE '^(ENV|ARG) ANTHROPIC_API_KEY' Dockerfile` returns false) — ✓ VERIFIED
 - .gitignore contains standalone `.env` line, preventing a real .env from being committed — ✓ VERIFIED
@@ -201,6 +217,7 @@ All six Docker Containerization requirements are satisfied:
 **Empty implementations:** None; all functions/routes are substantive.
 
 **Trust boundaries:**
+
 - T-05-01 (Dockerfile/build context → published image): .dockerignore prevents secrets from baking into layers; ANTHROPIC_API_KEY never baked as ENV/ARG — ✓ VERIFIED
 - T-05-03 (CI publish pipeline): Top-level permissions: contents: read; build-and-push scopes to contents: read + packages: write (least privilege); login+push gated to main-only — ✓ VERIFIED
 
@@ -223,6 +240,7 @@ The phase review identified 4 warnings and 3 info notes. None are blockers for t
 ### Runnable Tests
 
 ✓ **pnpm --filter server test** passes (verified via bash; health test included):
+
 ```
 Test Files  10 passed (10)
 Tests  120 passed (120)

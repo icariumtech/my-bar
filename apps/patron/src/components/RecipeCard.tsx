@@ -43,9 +43,15 @@ export function RecipeCard({ recipe, onSelect }: RecipeCardProps) {
         </p>
       )}
 
-      {/* D-38: ingredient names without amounts, in cyan-white text. */}
+      {/* D-38: ingredient names without amounts, in cyan-white text.
+          260826-oqx: a locked line (requiresSpecific=true, non-null
+          ingredientName) substitutes the specific ingredient name in
+          place of the category name; every other line still shows the
+          category name. */}
       <p className="text-sm text-patron-accent-text">
-        {recipe.ingredients.map((i) => i.categoryName).join(', ')}
+        {recipe.ingredients
+          .map((i) => (i.requiresSpecific && i.ingredientName ? i.ingredientName : i.categoryName))
+          .join(', ')}
       </p>
 
       <p className="text-[10px] uppercase tracking-wide text-patron-accent flex items-center gap-xs">

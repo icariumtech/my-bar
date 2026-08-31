@@ -1,5 +1,23 @@
 # Milestones
 
+## v1.1 AI Vision & Deploy (Shipped: 2026-08-31)
+
+**Phases completed:** 4 phases, 15 plans, 27 tasks
+
+**Key accomplishments:**
+
+- Multi-stage Dockerfile + compose.yml packaging the full my-bar monorepo (Fastify server + Patron/Bartender/Barback Vite SPAs) into one node:22-slim image, with a unit-tested GET /health endpoint driving compose's healthcheck.
+- Full setup/update/troubleshooting README plus a two-job GitHub Actions workflow (test → build-and-push) that publishes ghcr.io/icariumtech/my-bar:latest on push to main, gated on tests passing and never publishing from pull requests.
+- convertAndRotatePhoto normalizes any picked photo (HEIC or not, any EXIF orientation 1/3/6/8) into an upright base64 JPEG via heic2any + piexifjs + canvas rotation, and useRecognizeBottle wraps POST /api/bottles/recognize as an ephemeral (no-cache) TanStack mutation.
+- ScanBottleView full-screen photo-review step, AI-prefill/confidence/error-fallback props on AddEditIngredientView, and a Scan Bottle entry-point button in SearchFilterBar — all three proven in isolation via TDD, ready for Plan 06-04 to wire together with real state
+- IngredientsTab now owns a full list/scan-preview/add state machine wiring the hidden file input, convertAndRotatePhoto, useRecognizeBottle, ScanBottleView, and AddEditIngredientView's AI-prefill props — closing the phase's vertical slice from tap-to-scan through prefilled-form-save or graceful manual-entry fallback.
+- SSRF-safe `POST /api/recipes/extract-from-url` — native fetch + `@mozilla/readability`/`jsdom` HTML-to-text + Claude structured extraction (`messages.create()`/`zodOutputFormat`) returning a per-field-confidence prefill, integration-tested end-to-end with a mocked Anthropic client.
+- Added `POST /api/recipes/extract-from-photo` (reusing Plan 07-01's extraction/mapping/prompt functions unchanged, with an image content block) and typed `useExtractRecipeFromUrl()`/`useExtractRecipeFromPhoto()` TanStack mutation hooks for Plan 07-04's UI to call directly.
+- Mirrored CategoryPicker's `suggestedText` fix onto the composite `IngredientPicker`, and taught `IngredientListForm` to pass per-row suggestions through plus tint flagged rows amber — both purely additive, read-only-from-props, ready for Plan 07-04 to wire up.
+- Wired both extraction entry points (Import from URL popover, Scan Photo camera/library popover) into the existing Add Recipe form, plus a central per-field confidence-flag clear-on-edit mechanism — completing RECIPE-AI-01 through RECIPE-AI-05 and the AI Recipe Creation phase.
+
+---
+
 ## v1.0 MVP (Shipped: 2026-08-19)
 
 **Phases completed:** 5 phases, 31 plans, 69 tasks

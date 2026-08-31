@@ -42,6 +42,47 @@
 
 ---
 
+## Milestone: v1.1 — AI Vision & Deploy
+
+**Shipped:** 2026-08-31
+**Phases:** 4 (5, 6, 7, 8) | **Plans:** 15 | **Tasks:** 36
+
+### What Was Built
+- Docker Containerization: multi-stage Dockerfile + compose.yml packaging the full monorepo into one image, deployed live to the actual production target (Ubuntu VM on Proxmox via Dockge), with a GHCR CI/CD publish pipeline
+- AI Bottle Photo Recognition: owner photographs a bottle, Claude Vision extracts structured data and prefills the add-ingredient form, with HEIC-to-JPEG client-side conversion and graceful manual-entry fallback — fully replacing UPC barcode scanning
+- AI Bottle Web Lookup & Verification: extended bottle recognition with Claude's native `web_search_20250305` tool in the same Vision call, a side-by-side reconciliation UI (owner picks label vs. web value, never a silent override), official product photo fetch with SSRF guards, and an owner-triggered backfill pass over existing inventory
+- AI Recipe Creation: recipes can be created by URL paste, photo (camera or library), or manual entry, with per-field confidence flagging (not one overall banner) that clears on edit, and SSRF-safe fetch hardening for the URL path
+- Ingredient data model split: one combined note field became four (ABV, Volume/Size, Tasting Notes, Notes), shared by manual and AI-prefilled forms, plus a source-honesty badge
+
+### What Worked
+- Reusing Phase 6's Claude Vision + structured-output pattern (schema, prompt-building, prefill-mapping) directly in Phase 7 (recipe extraction) and Phase 8 (web-lookup) meant each subsequent AI phase was materially cheaper than the first — the pattern, not just the code, transferred
+- Per-field confidence flagging (established in Phase 7, foreshadowed by Phase 6/8's reconciliation UI) consistently beat a single overall-confidence banner for pointing the owner at exactly what needs review
+- Threat modeling at plan time (Phase 7's SSRF-safe fetch, `<threat_model>` blocks in PLAN.md) meant the milestone-close security gate short-circuited at ASVS L1 grep-depth with zero new auditor spawns needed — the threats were already closed by the time verification ran
+- Phases shipped out of strict numeric order (Phase 8 completed 2026-08-23, before Phase 7 completed 2026-08-29) with no coordination problems — each phase's dependencies were on Phase 6, not on each other, so parallel/reordered execution was safe by construction
+
+### What Was Inefficient
+- REQUIREMENTS.md's traceability table for BOTTLE-01..05 (Phase 6) was never flipped from Pending to Complete when Phase 6 shipped — discovered only at milestone close when a `/gsd-plan-phase 8` attempt surfaced that Phase 8 was already Complete and prompted a milestone-readiness check. A phase's own transition should always update REQUIREMENTS.md's traceability row, not just its own requirements-completed frontmatter — this is the second time in this project a phase's paperwork lagged its actual shipped state (BOTTLE-WEB-01..06 had the same gap, caught and fixed by a dedicated quick task 260826-n40).
+- A `git stash --include-untracked` was run in error during Phase 07-01 execution (a destructive-git-prohibition violation) while investigating an unrelated worktree-identity discrepancy — recovered cleanly (inspected before popping, confirmed no data loss), but is a reminder that worktree-identity confusion during parallel/background execution is a real risk surface worth a preflight check, not just careful recovery after the fact.
+- Multiple phases (03/04-era carried debt, 07-01) hit the same "fresh worktree has no built `packages/shared/dist/` or frontend `dist/` output" issue, each time re-discovered and worked around locally rather than fixed once at the tooling level — worth a `pnpm --filter @my-bar/shared build` (and frontend builds) preflight step for fresh worktree checkouts, or a `staticBundleFreshness.test.ts` skip-when-absent fix, so this stops costing a rediscovery each time.
+
+### Patterns Established
+- Per-field confidence (`lowConfidenceFields: string[]`) as the standard shape for any AI-extraction result requiring owner review, superseding a single "low confidence" banner project-wide
+- SSRF-safe outbound fetch (private/reserved-range blocking including IPv6, per-redirect-hop re-validation, streaming size cap with early cancellation) as the required shape for any server-side fetch of an owner-supplied URL
+- Web-search-verified AI recognition never silently overrides a label/user-supplied value — always a side-by-side reconciliation UI, established in Phase 8 and immediately generalizable to any future "AI cross-checks something the owner already told us" feature
+- A single reusable `extractXViaVision`/`mapExtractionToPrefill`/`buildXExtractionPrompt` function triple, first established in Phase 6, is the template for adding a new Claude Vision/structured-output extraction pipeline — Phase 7's recipe extraction and Phase 8's web-lookup both followed this shape directly
+
+### Key Lessons
+1. When a phase completes, its transition step must update REQUIREMENTS.md's traceability table in the same commit — this project has now hit the same "shipped but still marked Pending" paperwork gap twice (Phase 6, then Phase 8/BOTTLE-WEB before a quick-task fix), and both times it was caught by accident at a later boundary rather than by the transition workflow itself.
+2. A worktree-shared build artifact gap (`packages/shared/dist/`, frontend `dist/`) that has now surfaced in at least two separate phases' Issues Encountered sections is tech debt worth fixing at the tooling level (a preflight build step or a graceful-skip test), not re-discovering per phase.
+3. Out-of-order phase completion is safe when dependencies are declared accurately in ROADMAP.md (`Depends on:`) — Phase 8 shipping before Phase 7 caused no issues because both only depended on Phase 6, never on each other.
+
+### Cost Observations
+- Sessions: multiple sessions across 2026-08-20 to 2026-08-31 (11 days, including the milestone-close session)
+- Model mix: sonnet (planner/executor), haiku (researcher/checker) per this project's `budget` model profile
+- Notable: codebase grew from ~15,900 to ~35,600 LOC TypeScript (+124%) in 4 phases — most of that growth is the three AI-integration phases and their test suites, not the Docker phase
+
+---
+
 ## Cross-Milestone Trends
 
 ### Process Evolution
@@ -49,13 +90,16 @@
 | Milestone | Sessions | Phases | Key Change |
 |-----------|----------|--------|------------|
 | v1.0 | multiple | 5 (4 + 1 inserted) | Initial milestone — vertical-slice phasing, decimal phase insertion, TDD RED/GREEN task convention established |
+| v1.1 | multiple | 4 (5, 6, 7, 8) | First milestone with AI-integration phases (Claude Vision/web-search/structured-extraction); threat-model-at-plan-time paid off at security gate; requirements traceability paperwork lag surfaced twice |
 
 ### Cumulative Quality
 
 | Milestone | Tests | Coverage | Zero-Dep Additions |
 |-----------|-------|----------|-------------------|
 | v1.0 | 333+ (per Phase 4 verification) | not separately tracked | — |
+| v1.1 | 176+ (Phase 7 server suite alone) | not separately tracked | @mozilla/readability, jsdom, heic2any, piexifjs |
 
 ### Top Lessons (Verified Across Milestones)
 
 1. Mark debug sessions `resolved` the moment their root cause is actually fixed, even if the fix lands in a different plan than the one that diagnosed it.
+2. A phase's transition step must update REQUIREMENTS.md's traceability table in the same commit that marks the phase complete — confirmed twice now (v1.1 Phase 6, and Phase 8/BOTTLE-WEB before its quick-task fix) as a recurring paperwork gap, not a one-off.

@@ -4,6 +4,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Recipe } from '@my-bar/shared'
 import { RecipesTab } from './RecipesTab.js'
 
+// Plan 07-04: RecipesTab -> AddEditRecipeView now transitively imports
+// imageConversion.ts (Scan Photo, RECIPE-AI-03), which imports heic2any.
+// heic2any's module top-level calls `new Worker(...)` at import time (not
+// just call time) — jsdom has no Worker global, so the bare import throws
+// unless mocked here, mirroring IngredientsTab.test.tsx's identical
+// mock-at-the-module-boundary approach. No fixture in this file exercises
+// a photo, so heic2any's real implementation is never needed.
+vi.mock('heic2any', () => ({
+  default: vi.fn(),
+}))
+
 const FIXTURE_RECIPE: Recipe = {
   id: '11111111-1111-1111-1111-111111111111',
   name: 'Daiquiri',

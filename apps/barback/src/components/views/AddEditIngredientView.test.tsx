@@ -104,6 +104,15 @@ function stubFetch() {
         }),
       } as Response)
     }
+    // Quick 260828-mem: AddEditIngredientView now calls useIngredients()
+    // unconditionally on mount for the duplicate-name warning.
+    if (url === '/api/ingredients' && method === 'GET') {
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: async () => [FIXTURE_INGREDIENT_RESPONSE, FIXTURE_INGREDIENT_WITH_PHOTO],
+      } as Response)
+    }
     if (url === '/api/ingredients' && method === 'POST') {
       return Promise.resolve({
         ok: true,
@@ -151,6 +160,7 @@ function renderView(props: {
   recognitionError?: string
   suggestedCategoryName?: string
   webLookupResult?: RecognizeBottleOutput
+  onSaved?: (ingredient: Ingredient) => void
 }) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -225,6 +235,46 @@ describe('AddEditIngredientView', () => {
       ).toBe(true)
     })
     await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1))
+  })
+
+  it('calls onSaved with the newly created ingredient right before onBack, on a successful create (quick 260826-ord)', async () => {
+    const fetchMock = stubFetch()
+    const onBack = vi.fn()
+    const onSaved = vi.fn()
+    renderView({ onBack, onSaved })
+
+    fireEvent.change(screen.getByLabelText('Name'), {
+      target: { value: 'Bacardi Superior' },
+    })
+
+    const combobox = screen.getByRole('combobox')
+    fireEvent.change(combobox, { target: { value: 'Ru' } })
+    fireEvent.click(await screen.findByTitle('Rum'))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(
+          ([url, init]) =>
+            url === '/api/ingredients' && (init as RequestInit | undefined)?.method === 'POST',
+        ),
+      ).toBe(true)
+    })
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(FIXTURE_INGREDIENT_RESPONSE))
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1))
+  })
+
+  it('never calls onSaved on a successful edit-mode submit (quick 260826-ord)', async () => {
+    const onBack = vi.fn()
+    const onSaved = vi.fn()
+    stubFetch()
+    renderView({ ingredient: FIXTURE_INGREDIENT_WITH_PHOTO, onBack, onSaved })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+
+    await waitFor(() => expect(onBack).toHaveBeenCalledTimes(1))
+    expect(onSaved).not.toHaveBeenCalled()
   })
 
   it('prefills Name/ABV/Volume/Tasting Notes fields from `prefilled` when no `ingredient` prop is present (BOTTLE-03, D-08/D-09)', () => {
@@ -638,5 +688,52 @@ describe('AddEditIngredientView', () => {
           (init as RequestInit | undefined)?.method === 'DELETE',
       ),
     ).toBe(true)
+  })
+
+  describe('duplicate name warning (quick 260828-mem)', () => {
+    it('shows a warning when the typed name matches an existing ingredient (add mode)', async () => {
+      stubFetch()
+      renderView({ onBack: vi.fn() })
+
+      fireEvent.change(screen.getByLabelText('Name'), {
+        target: { value: 'Bacardi Superior' },
+      })
+
+      expect(
+        await screen.findByText(/Bacardi Superior.*already exists/),
+      ).toBeInTheDocument()
+    })
+
+    it('does not warn against an ingredient\'s own unchanged name in edit mode (self-exclusion)', async () => {
+      stubFetch()
+      renderView({ ingredient: FIXTURE_INGREDIENT_WITH_PHOTO, onBack: vi.fn() })
+
+      await screen.findByDisplayValue('Averna')
+      await waitFor(() => expect(screen.queryByText(/already exists/)).not.toBeInTheDocument())
+    })
+
+    it('matches case-insensitively and trims surrounding whitespace', async () => {
+      stubFetch()
+      renderView({ onBack: vi.fn() })
+
+      fireEvent.change(screen.getByLabelText('Name'), {
+        target: { value: '  bacardi superior  ' },
+      })
+
+      expect(
+        await screen.findByText(/Bacardi Superior.*already exists/),
+      ).toBeInTheDocument()
+    })
+
+    it('shows no warning when the typed name matches no existing ingredient', async () => {
+      stubFetch()
+      renderView({ onBack: vi.fn() })
+
+      fireEvent.change(screen.getByLabelText('Name'), {
+        target: { value: 'Totally New Ingredient' },
+      })
+
+      await waitFor(() => expect(screen.queryByText(/already exists/)).not.toBeInTheDocument())
+    })
   })
 })

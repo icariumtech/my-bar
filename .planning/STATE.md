@@ -2,43 +2,42 @@
 gsd_state_version: 1.0
 milestone: v1.1
 milestone_name: AI Vision & Deploy
-current_phase: 7
-current_phase_name: MCP Server for Recipe/Inventory Management
-status: planning
-stopped_at: Completed 08-01-PLAN.md
-last_updated: "2026-08-23T22:26:46.261Z"
-last_activity: 2026-08-23
-last_activity_desc: Phase 08 execution started
+status: Awaiting next milestone
+stopped_at: Milestone v1.1 complete, awaiting next milestone
+last_updated: "2026-08-31T14:39:11.389Z"
+last_activity: 2026-08-31
+last_activity_desc: Milestone v1.1 completed and archived
+state_head: 2dc9a1809577b305cc816703da755f5d865b0d88
 progress:
-  total_phases: 3
-  completed_phases: 3
-  total_plans: 11
-  completed_plans: 11
+  total_phases: 4
+  completed_phases: 4
+  total_plans: 15
+  completed_plans: 15
+current_phase: null
+current_phase_name: null
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-08-21)
+See: .planning/PROJECT.md (updated 2026-08-31)
 
 **Core value:** The inventory must be the single source of truth: at any moment, the Patron and Bartender screens must correctly show which drinks are makeable right now, and which are missing ingredients.
-**Current focus:** Phase 08 — AI Bottle Web Lookup & Verification
+**Current focus:** Planning next milestone
 
 ## Current Position
 
-Phase: 7 — MCP Server for Recipe/Inventory Management
-Plan: Not started
-Status: Ready to plan
-Last activity: 2026-08-23 — Phase 08 complete, transitioned to Phase 7
-
-Progress: [██████░░░░] 64%
+Phase: Milestone v1.1 complete
+Plan: —
+Status: Awaiting next milestone
+Last activity: 2026-08-31 — Milestone v1.1 completed and archived
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 38
+- Total plans completed: 42
 - Average duration: - min
 - Total execution time: 0 hours
 
@@ -53,7 +52,7 @@ Progress: [██████░░░░] 64%
 | 04 | 5 | - | - |
 | 5 | 2 | - | - |
 | 6 | TBD | - | - |
-| 7 | TBD | - | - |
+| 07 | 4 | - | - |
 | 08 | 5 | - | - |
 
 **Recent Trend:**
@@ -86,6 +85,10 @@ Progress: [██████░░░░] 64%
 | Phase quick P260818-uz8 | 20min | 3 tasks | 4 files |
 | Phase quick P260819-l5f | 12min | 1 tasks | 1 files |
 | Phase 08 P01 | 65min | 3 tasks | 9 files |
+| Phase quick P260826-oqx | 6min | 2 tasks | 6 files |
+| Phase quick P260826-uw4 | 13min | 5 tasks | 9 files |
+| Phase quick P260827-oqj | 6min | 2 tasks | 6 files |
+| Phase quick P260828-mem | 45min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -125,6 +128,15 @@ Recent decisions affecting current work:
 - [Phase 5]: Docker Containerization shipped and verified live (10/10 UAT, threats_open: 0). Three real bugs found only on live deployment (Docker unavailable in the planning/execution sandbox) and fixed post-plan: (1) `pnpm prune --prod` + cross-stage `node_modules` copy dropped `fastify` at runtime — replaced with a fresh `pnpm install --prod --filter @my-bar/server...` in the runtime stage; (2) fresh `./data` left an empty, un-migrated SQLite file ("Couldn't load inventory") — `docker-entrypoint.sh` now auto-runs `drizzle-kit push --force` only when the DB has zero tables; (3) CI test-server sockets bound with no explicit host, risking an IPv6-only bind on the GitHub Actions runner while the test client hardcoded `127.0.0.1` — fixed with explicit `host: '127.0.0.1'`. Also corrected: production deploy target is an Ubuntu VM on Proxmox (via Dockge), not a Raspberry Pi as earlier docs assumed — no ARM/cross-compile handling needed.
 - [Phase ?]: [Phase 08-01]: ingredient shared schema's 5 new columns made .nullable().optional() (not .nullable()-only) so ingredients.ts's existing explicit-column selects (Plan 08-02's scope) don't break tsc's ZodTypeProvider response-type inference
 - [Phase ?]: [Phase 08-01]: Anthropic client cast to the narrow AnthropicVisionClient interface at declaration in bottles.ts — the real SDK's generic create() overloads can't be structurally reconciled with a test-injectable narrow interface by tsc, even though parsed_output is present at runtime
+- [Phase 07]: [Quick 260826-oqx]: Fixed Patron RecipeDetail/RecipeCard and Barback RecipeDetailView ingredient-line display to show the specific ingredientName (not just categoryName) for locked lines (requiresSpecific=true, non-null ingredientName) — pure frontend fix, no backend/schema change; apps/bartender's three render sites were already correct
+- [Phase 07]: [Quick 260826-uw4]: Recipe extraction now matches a per-line specific-product name against real inventory independently of category matching (findIngredientMatch mirrors findCategoryMatch's exact-match semantics); the 'Not in inventory' badge fires from either miss independently, and the amber low-confidence row tint is replaced with a small gold 'Low confidence' Tag.
+- [Phase 07]: [Quick 260827-n4d]: Fixed IngredientPicker's seed-text priority (ingredientId > suggestedText > categoryId > empty) so an auto-matched categoryId never hides an unresolved suggestedIngredientName; added GENERIC_INGREDIENT_DENYLIST server-side backstop in mapExtractionToPrefill for common bar-prep terms (simple syrup, citrus juices, ice, soda/tonic water, egg white/yolk); bumped extractRecipeViaVision's output_config.effort to 'medium' (bottles.ts's own effort: 'low' calls untouched).
+- [Phase 07]: Quick 260827-oqj: Added tsp/tbsp/top as first-class recipe ingredient units end-to-end (schema, UnitDropdown, extraction prompt); no mapping-layer code change needed since quantity/unit already pass through verbatim
+- [Phase 07]: Quick 260827-p93: Reversed and narrowed 260827-n4d's GENERIC_INGREDIENT_DENYLIST — recipe extraction now ALWAYS attempts specific-ingredient matching (syrups, juices, bitters, liqueurs, mixers) except for a bare base-spirit/liquor-category term (Gin, Vodka, Bourbon, Rye, Scotch, Whiskey, Sweet/Dry Vermouth, Triple Sec, Rum, Tequila, Mezcal, Brandy, Cognac), which stays category-only via the new, narrower BASE_SPIRIT_DENYLIST/isBaseSpiritTerm backstop; buildRecipeExtractionPrompt's classification paragraph rewritten to the "bare base-spirit term" framing and no longer cites Simple Syrup/Lemon Juice as exempt examples
+- [Phase 07]: Quick 260827-v2f: Closed the remaining gap from 260827-oqj's unit-mapping fix — buildRecipeExtractionPrompt's confidence-scoring paragraph now explicitly states that unit "top" (no discrete measured quantity) is not by itself a reason to lower an ingredient's per-ingredient confidence score, since confidence and unitIsInexactMapping are independent flags and only the latter was previously addressed; fixes the live 21st Century recipe bug where "Top Lychee Foam" still self-scored low-confidence
+- [Phase 07]: Quick 260827-vi7: Replaced IngredientListForm's text Tag badges with icon-only CloseCircleOutlined/WarningOutlined badges (aria-label + Tooltip preserve original wording); row layout flex ratio changed picker:qty:unit from 1:0.5:0.75 to 1.5:0.5:0.5; removed IngredientPicker's "Must be this specific ingredient" checkbox entirely — selecting a specific ingredient always commits requiresSpecific: true now, with no UI path to mark it substitutable afterward
+- [Phase 07]: Quick 260828-csw: Moved IngredientListForm's per-row "Not in inventory"/"Low confidence" warning icons from stacking above IngredientPicker to sitting to its left on one flex row (new ingredient-picker-row-{index} wrapper); IngredientPicker itself unchanged, wrapped in a new flex:1 div instead
+- [Phase 07]: Quick 260828-mem: Added a live, non-blocking duplicate-name warning below the Name field in AddEditRecipeView/AddEditIngredientView (Form.useWatch + trim/lowercase compare against useRecipes()/useIngredients(), self-excluded via the record's own id in edit mode) — client-side only, never touches Form.Item rules/validateStatus. Rule 1 deviation: AddEditIngredientView's new unconditional useIngredients() call made it an active query observer during the full-screen ingredient-creation flow, exposing a pre-existing cache-invalidation race in a test's static GET /api/ingredients mock (fixed by making the test mock track POST-created ingredients, mirroring real server behavior — not a production bug).
 
 ### Pending Todos
 
@@ -138,38 +150,6 @@ None yet.
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
-| 260810-g1w | Fix WR-01/WR-02 swipe-toggle race conditions in IngredientRow | 2026-08-10 | ec01784 | [260810-g1w-fix-wr-01-wr-02-swipe-toggle-race-condit](./quick/260810-g1w-fix-wr-01-wr-02-swipe-toggle-race-condit/) |
-| 260810-hmh | Add setup.sh and start_server.sh scripts modeled on janus-console's pattern | 2026-08-10 | 5f111fa | [260810-hmh-add-setup-sh-and-start-server-sh-scripts](./quick/260810-hmh-add-setup-sh-and-start-server-sh-scripts/) |
-| 260810-nth | Restyle swipe Undo control in IngredientRow.tsx: plain text, centered in reveal area | 2026-08-10 | 40a1216 | [260810-nth-restyle-swipe-undo-control-in-ingredient](./quick/260810-nth-restyle-swipe-undo-control-in-ingredient/) |
-| 260812-drh | Fix Barback layout: BottomTabBar isn't visible on full-screen sub-views (sticky→fixed positioning) | 2026-08-12 | 7a1b178 | [260812-drh-fix-barback-layout-1-bottomtabbar-isn-t-](./quick/260812-drh-fix-barback-layout-1-bottomtabbar-isn-t-/) |
-| 260812-e8j | Fix Barback top-section anchoring: bounded scroll container + sticky title/Add/search/filter header per tab | 2026-08-12 | b62b744 | [260812-e8j-fix-barback-top-section-anchoring-on-eac](./quick/260812-e8j-fix-barback-top-section-anchoring-on-eac/) |
-| 260812-fpi | Barback UI polish: remove redundant tab titles, header gap, re-theme BottomTabBar with icons + color-based selection | 2026-08-12 | fa1bda4 | [260812-fpi-barback-ui-polish-1-add-a-small-gap-padd](./quick/260812-fpi-barback-ui-polish-1-add-a-small-gap-padd/) |
-| 260812-gcp | Barback UI polish round 2: vertically center BottomTabBar content, increase sticky header top padding | 2026-08-12 | 4a4415c | [260812-gcp-barback-ui-polish-round-2-based-on-user-](./quick/260812-gcp-barback-ui-polish-round-2-based-on-user-/) |
-| 260812-j0q | Fix safe-area-inset-top CSS cascade-layer bug that silently zeroed the sticky header's top padding | 2026-08-12 | e6cd035 | [260812-j0q-fix-css-specificity-bug-in-apps-barback-](./quick/260812-j0q-fix-css-specificity-bug-in-apps-barback-/) |
-| 260812-jz9 | Replace full-width Add Ingredient/Add Recipe button with a square icon-only button beside the search bar | 2026-08-12 | 5ded93e | [260812-jz9-barback-ui-change-replace-the-full-width](./quick/260812-jz9-barback-ui-change-replace-the-full-width/) |
-| 260812-m0i | Extract shared FullScreenHeader: centered titles + circular green back button across all 5 full-screen views | 2026-08-12 | a193d4c | [260812-m0i-barback-full-screen-view-headers-fix-two](./quick/260812-m0i-barback-full-screen-view-headers-fix-two/) |
-| 260813-ea3 | Restyle Patron app to match neon-glow dark-bar-menu reference screenshots | 2026-08-13 | 6554942 | [260813-ea3-restyle-patron-app-to-match-neon-glow-da](./quick/260813-ea3-restyle-patron-app-to-match-neon-glow-da/) |
-| 260817-fkv | Convert Patron browse grid to continuous list layout matching reference screenshots | 2026-08-17 | a1cea8d | [260817-fkv-convert-patron-browse-grid-to-continuous](./quick/260817-fkv-convert-patron-browse-grid-to-continuous/) |
-| 13 | Make Patron TagRail stretch to full screen height, icons stay top-anchored | 2026-08-17 | 72af407 | — |
-| 14 | Add bright glowing divider between Patron recipe rows | 2026-08-17 | 3b44a95 | — |
-| 15 | Remove Patron name-row divider line; fade row divider at left/right edges | 2026-08-17 | 9936c37 | — |
-| 260817-g39 | Remove makeable badge and add availability toggle to Patron rail | 2026-08-17 | bab1d3a | [260817-g39-remove-available-not-available-badge-eve](./quick/260817-g39-remove-available-not-available-badge-eve/) |
-| 260817-hpy | Convert Patron tag submenus and settings to flyout popovers with persistent selection highlight | 2026-08-17 | d2a1c52 | [260817-hpy-convert-patron-tag-submenus-and-settings](./quick/260817-hpy-convert-patron-tag-submenus-and-settings/) |
-| 18 | Close tag flyout on selection; remove settings button label and flyout heading | 2026-08-17 | 7c7c1f6 | — |
-| 19 | Fix IngredientPicker.tsx: filter categoryOptions/ingredientOptions by typed search text (recipe ingredient combobox now search-as-you-type like CategoryPicker/GlasswarePicker) | 2026-08-17 | 80c0fa2 | — |
-| 260817-l46 | Add inline "+ Add new category" option to IngredientPicker's top-level recipe ingredient-line search, alongside the existing create-new-ingredient option | 2026-08-17 | 26d4a1e | [260817-l46-add-inline-create-new-category-option-to](./quick/260817-l46-add-inline-create-new-category-option-to/) |
-| 260817-o11 | Add ingredient delete: DELETE /api/ingredients/:id endpoint, useDeleteIngredient hook, and a Delete button on IngredientRow mirroring the existing recipe-delete pattern | 2026-08-17 | f4a051c | [260817-o11-add-ingredient-delete-delete-api-ingredi](./quick/260817-o11-add-ingredient-delete-delete-api-ingredi/) |
-| 260818-q7y | Fix Bartender RecipeSearchFilter Clear/Apply buttons hidden underneath the fixed BottomTabBar; extract shared FullScreenScrollArea layout component | 2026-08-19 | 664882c | [260818-q7y-fix-bartender-app-search-filter-screen-t](./quick/260818-q7y-fix-bartender-app-search-filter-screen-t/) |
-| 260818-uz8 | Fix Bartender Orders Done-clearing bug (visibleBatches status filter) and redesign OrdersTab/RecipesTab onto antd Card rows with ingredient names | 2026-08-19 | 7899298 | [260818-uz8-fix-bug-marking-a-bartender-order-as-don](./quick/260818-uz8-fix-bug-marking-a-bartender-order-as-don/) |
-| 260819-l5f | Restructure Bartender OrdersTab card body to mirror RecipesTab's row layout (name+badge top row, consolidated metadata row, ingredient row last) | 2026-08-19 | 7b35303 | [260819-l5f-make-the-bartender-orders-tab-s-card-sty](./quick/260819-l5f-make-the-bartender-orders-tab-s-card-sty/) |
-| 25 | Fix missing camera-capture hint on Scan Bottle file input (added capture=environment) — Android was only offering the gallery picker, not the camera | 2026-08-22 | 5d41d65 | — |
-| 26 | Fix overly-specific AI category names (medium-granularity prompt, existing-category reuse hint) — real scan produced 'Kentucky Straight Bourbon Whiskey' instead of 'Bourbon' | 2026-08-22 | 595875d | — |
-| 27 | Fix Scan Bottle to offer Take Photo / Choose from Library choice (two hidden inputs + antd Popover) — single capture=environment input made Android skip straight to camera, never offering gallery | 2026-08-22 | fee1bc2 | — |
-| 28 | Fix silent recognition-skip bug — canvas rotation failure now degrades to unrotated photo instead of aborting before the Vision request is ever sent | 2026-08-22 | 97cc9a8 | — |
-| 29 | Add duplicate-bottle detection to Scan Bottle — rescanning an already-inventoried bottle offers Mark In Stock instead of creating a duplicate ingredient | 2026-08-22 | 21489eb | — |
-| 30 | Replace silent auto-create of new categories with owner confirmation (D-10 revision) — unmatched category names now prefill CategoryPicker's search text for edit/approve/pick-existing instead of auto-creating server-side | 2026-08-22 | 976580b | — |
-| 31 | Fix mislabeled recognition failures (narrowed try/catch, added console.error diagnostics) and add dependency-free fuzzy ingredient-name matching with owner-confirmation UI for near-duplicate bottle names | 2026-08-23 | a30eac2 | — |
-| 32 | Always resize+recompress bottle photos before upload (max 1800px, JPEG 0.8), not just when EXIF rotation is needed — fixes camera-photo recognition failures caused by uncompressed 4-10MB photos exceeding the 5MB body limit | 2026-08-23 | 20b9a4c | — |
 
 ### Roadmap Evolution
 
@@ -179,23 +159,28 @@ None yet.
 - Phase 7 added: MCP Server for Recipe/Inventory Management (standalone MCP server delegating to the existing REST API, modeled on janus-console's mcp_server.py — lets Claude Code create recipes from links/videos and manage inventory directly)
 - v1.1 ROADMAP.md finalized 2026-08-20: Phase 5/6/7 goals, dependencies, and success criteria validated against final REQUIREMENTS.md REQ-IDs; 17/17 requirements mapped with 100% coverage confirmed (see REQUIREMENTS.md Traceability)
 - Phase 8 added: AI Bottle Web Lookup & Verification — seed phase created 2026-08-23 from a live discussion during Phase 6 usage (owner asked whether bottle recognition looks anything up online; it currently doesn't — pure label parsing). Not yet discussed/planned, not yet assigned to a milestone; owner may pull into v1.1 or leave for a later milestone. See Phase 8's Notes in ROADMAP.md for full context.
+- Phase 7 edited: edited fields: title, goal, depends_on, requirements, success_criteria, notes — replaced MCP server concept with in-app AI recipe creation (hand/URL/photo entry via Claude structured extraction, mirroring Phase 6/8's bottle pattern)
+- [Quick 260826-n40]: Phase 8 formally folded into v1.1 (pulled alongside Phases 5-7 per D-11, 08-CONTEXT.md) — ROADMAP.md's milestone header/checklist/Phase 8 section/Progress table/Execution Order all updated, and six retroactive BOTTLE-WEB-01..06 requirements added to REQUIREMENTS.md (traced to Phase 8/Complete, Coverage now 22/22/0-unmapped). v1.1 now spans Phases 5-8.
 
 ## Deferred Items
 
-Items acknowledged and deferred at milestone close on 2026-08-19:
+Items acknowledged and deferred at milestone close, most recent first:
 
-| Category | Item | Status |
-|----------|------|--------|
-| debug | recipe-save-fails-connection | resolved (fix verified live: 46f4cbf) |
-| debug | stale-makeable-badge | resolved (fix verified live: 67e6754) |
-| tech_debt | Phase 01: `pnpm --filter server test` intermittent WAL-lock race between parallel test workers sharing the production db-file's module-level `sqlite.pragma('journal_mode = WAL')` call. Non-blocking (confirmed passing 3/3 during 01-03); suggested fix is a lazy db connection in `apps/server/src/db/client.ts`. | open — deferred |
+| Category | Item | Status | Deferred At | Milestone |
+|----------|------|--------|-------------|-----------|
+| debug_sessions | knowledge-base | unknown (resolved KB entries: youtube-url-import-fails, fix shipped w/ regression tests) | 2026-08-31 | v1.1 |
+| deferred_items | 07/deferred-items.md: Pre-existing `staticBundleFreshness.test.ts` failures (no built frontend dist) | acknowledged | 2026-08-31 | v1.1 |
+| deferred_items | 01/deferred-items.md (archived v1.0): Flaky `pnpm --filter server test` under parallel Vitest workers | acknowledged | 2026-08-31 | v1.1 |
+| debug | recipe-save-fails-connection | resolved (fix verified live: 46f4cbf) | 2026-08-19 | v1.0 |
+| debug | stale-makeable-badge | resolved (fix verified live: 67e6754) | 2026-08-19 | v1.0 |
+| tech_debt | Phase 01: `pnpm --filter server test` intermittent WAL-lock race between parallel test workers sharing the production db-file's module-level `sqlite.pragma('journal_mode = WAL')` call. Non-blocking (confirmed passing 3/3 during 01-03); suggested fix is a lazy db connection in `apps/server/src/db/client.ts`. | open — deferred | 2026-08-19 | v1.0 |
 
 ## Session Continuity
 
-Last session: 2026-08-23T21:42:04.532Z
-Stopped at: Completed 08-01-PLAN.md
+Last session: 2026-08-29T16:12:00.000Z
+Stopped at: Phase 07 complete, ready to plan Phase 08
 Resume file: None
 
 ## Operator Next Steps
 
-- Run `/gsd-discuss-phase 6` or `/gsd-plan-phase 6` to start AI Bottle Photo Recognition
+- Start the next milestone with /gsd-new-milestone

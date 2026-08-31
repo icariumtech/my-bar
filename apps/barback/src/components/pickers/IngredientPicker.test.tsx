@@ -7,8 +7,9 @@ import { IngredientPicker } from './IngredientPicker.js'
 import type { IngredientPickerValue } from './IngredientPicker.js'
 
 // D-28/D-30/D-29: exercises the combined category-or-specific-ingredient
-// search, the specific-lock checkbox, and the inline ingredient-creation
-// sub-flow. Follows RecipeForm.test.tsx's antd Select interaction pattern
+// search and the inline ingredient-creation sub-flow. Quick task 260827-vi7
+// removed the specific-lock checkbox entirely — no checkbox renders in any
+// value state. Follows RecipeForm.test.tsx's antd Select interaction pattern
 // (mousedown to open, click the rendered option by title) since AutoComplete
 // renders through the same underlying combobox; typing uses userEvent.type
 // (fireEvent.change does not propagate through rc-select's combobox input).
@@ -115,13 +116,24 @@ function stubFetch(options: StubOptions = {}) {
   return fetchMock
 }
 
-function renderPicker(value: IngredientPickerValue, onChange = vi.fn()) {
+function renderPicker(
+  value: IngredientPickerValue,
+  onChange = vi.fn(),
+  suggestedText?: string,
+  onRequestCreateIngredient = vi.fn(),
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return {
     onChange,
+    onRequestCreateIngredient,
     ...render(
       <QueryClientProvider client={queryClient}>
-        <IngredientPicker value={value} onChange={onChange} />
+        <IngredientPicker
+          value={value}
+          onChange={onChange}
+          suggestedText={suggestedText}
+          onRequestCreateIngredient={onRequestCreateIngredient}
+        />
       </QueryClientProvider>,
     ),
   }
@@ -131,18 +143,6 @@ function openPicker() {
   const combobox = screen.getByRole('combobox')
   fireEvent.mouseDown(combobox)
   return combobox
-}
-
-// The outer IngredientPicker's own AutoComplete dropdown is rc-motion
-// "leaving" (not unmounted) after a selection closes it — jsdom never fires
-// the animation-end event that would remove it, so its (stale) option nodes
-// remain queryable alongside the freshly-opened CategoryPicker dropdown
-// inside the creating sub-form. Both can carry the same title (e.g. "Rum").
-// The freshest portal is appended last in DOM order, so select the last
-// match rather than assuming uniqueness.
-async function clickFreshestTitle(title: string) {
-  const matches = await screen.findAllByTitle(title)
-  fireEvent.click(matches[matches.length - 1])
 }
 
 describe('IngredientPicker', () => {
@@ -167,13 +167,13 @@ describe('IngredientPicker', () => {
       ingredientId: null,
       requiresSpecific: false,
     })
-    expect(screen.queryByText('Must be this specific ingredient')).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     expect(fetchMock.mock.calls.some(([url]) => url === '/api/categories')).toBe(true)
   })
 
-  it('selecting an ingredient option sets ingredientId, requiresSpecific true, and renders the checked checkbox', async () => {
+  it('selecting an ingredient option sets ingredientId, requiresSpecific true, and renders no checkbox', async () => {
     stubFetch()
-    const { onChange, rerender } = renderPicker({
+    const { onChange } = renderPicker({
       categoryId: undefined,
       ingredientId: null,
       requiresSpecific: false,
@@ -188,49 +188,7 @@ describe('IngredientPicker', () => {
       ingredientId: fixtureIngredient.id,
       requiresSpecific: true,
     })
-
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    rerender(
-      <QueryClientProvider client={queryClient}>
-        <IngredientPicker
-          value={{
-            categoryId: fixtureCategory.id,
-            ingredientId: fixtureIngredient.id,
-            requiresSpecific: true,
-          }}
-          onChange={vi.fn()}
-        />
-      </QueryClientProvider>,
-    )
-
-    const checkbox = await screen.findByRole('checkbox', {
-      name: 'Must be this specific ingredient',
-    })
-    expect(checkbox).toBeChecked()
-  })
-
-  it('unchecking the checkbox calls onChange with requiresSpecific false while ingredientId is unchanged', async () => {
-    stubFetch()
-    const onChange = vi.fn()
-    renderPicker(
-      {
-        categoryId: fixtureCategory.id,
-        ingredientId: fixtureIngredient.id,
-        requiresSpecific: true,
-      },
-      onChange,
-    )
-
-    const checkbox = await screen.findByRole('checkbox', {
-      name: 'Must be this specific ingredient',
-    })
-    fireEvent.click(checkbox)
-
-    expect(onChange).toHaveBeenCalledWith({
-      categoryId: fixtureCategory.id,
-      ingredientId: fixtureIngredient.id,
-      requiresSpecific: false,
-    })
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
   it('a line with no specific ingredient selected never shows the checkbox', async () => {
@@ -242,7 +200,7 @@ describe('IngredientPicker', () => {
     })
 
     await screen.findByRole('combobox')
-    expect(screen.queryByText('Must be this specific ingredient')).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
   it('category options are labeled distinctly from ingredient options', async () => {
@@ -293,48 +251,54 @@ describe('IngredientPicker', () => {
     expect(await screen.findByTitle('Havana Club (Rum)')).toBeInTheDocument()
   })
 
-  describe('inline ingredient creation (D-29)', () => {
-    it('selecting "+ Add new ingredient" reveals an inline sub-form with an empty required category field, no Modal', async () => {
+  describe('suggestedText (D-03/RECIPE-AI-04, mirrors CategoryPicker quick task 260822-hf4)', () => {
+    it('pre-populates the search text with the suggestion when nothing is committed', async () => {
       stubFetch()
-      renderPicker({ categoryId: undefined, ingredientId: null, requiresSpecific: false })
+      renderPicker(
+        { categoryId: undefined, ingredientId: null, requiresSpecific: false },
+        vi.fn(),
+        'Mezcal',
+      )
 
       const combobox = await screen.findByRole('combobox')
-      openPicker()
-      await userEvent.type(combobox, 'Lemon Juice')
-      fireEvent.click(await screen.findByTitle('+ Add new ingredient "Lemon Juice"'))
+      expect(combobox).toHaveValue('Mezcal')
 
-      // The main input also echoes "Lemon Juice" as its typed text — scope
-      // this to the sub-form's own "New ingredient: <name>" label.
-      expect(screen.getByText('Lemon Juice', { selector: 'strong' })).toBeInTheDocument()
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled()
+      await userEvent.type(combobox, ' Reposado')
+      expect(combobox).toHaveValue('Mezcal Reposado')
     })
 
-    it('"Create" is disabled until a category is chosen', async () => {
+    it('ignores suggestedText once a specific ingredient (ingredientId) is committed', async () => {
       stubFetch()
-      renderPicker({ categoryId: undefined, ingredientId: null, requiresSpecific: false })
+      renderPicker(
+        { categoryId: fixtureCategory.id, ingredientId: fixtureIngredient.id, requiresSpecific: true },
+        vi.fn(),
+        'Mezcal',
+      )
 
-      const combobox = await screen.findByRole('combobox')
-      openPicker()
-      await userEvent.type(combobox, 'Lemon Juice')
-      fireEvent.click(await screen.findByTitle('+ Add new ingredient "Lemon Juice"'))
-
-      const createButton = screen.getByRole('button', { name: 'Create' })
-      expect(createButton).toBeDisabled()
-
-      // Choose a category via the nested CategoryPicker's own combobox (the
-      // second combobox on the page — the first is IngredientPicker's own).
-      const comboboxes = screen.getAllByRole('combobox')
-      fireEvent.mouseDown(comboboxes[1])
-      await clickFreshestTitle(fixtureCategory.name)
-
-      await waitFor(() => expect(createButton).not.toBeDisabled())
+      await waitFor(() => {
+        expect(screen.getByRole('combobox')).toHaveValue(fixtureIngredient.name)
+      })
     })
 
-    it('completing the sub-form calls useCreateIngredient with the typed name/chosen category, then onChange with the new ingredient selected and requiresSpecific true', async () => {
-      const onCreateIngredient = vi.fn()
-      stubFetch({ onCreateIngredient })
-      const { onChange } = renderPicker({
+    it('shows suggestedText over the auto-matched category name when only categoryId is committed (the bug fix, quick 260827-n4d)', async () => {
+      stubFetch()
+      renderPicker(
+        { categoryId: fixtureCategory.id, ingredientId: null, requiresSpecific: false },
+        vi.fn(),
+        'Mezcal',
+      )
+
+      await waitFor(() => {
+        expect(screen.getByRole('combobox')).toHaveValue('Mezcal')
+      })
+      expect(screen.getByRole('combobox')).not.toHaveValue(fixtureCategory.name)
+    })
+  })
+
+  describe('ingredient creation delegates to the caller (quick 260826-ord)', () => {
+    it('selecting "+ Add new ingredient" calls onRequestCreateIngredient with the typed name and renders no inline sub-form', async () => {
+      stubFetch()
+      const { onRequestCreateIngredient } = renderPicker({
         categoryId: undefined,
         ingredientId: null,
         requiresSpecific: false,
@@ -345,72 +309,27 @@ describe('IngredientPicker', () => {
       await userEvent.type(combobox, 'Lemon Juice')
       fireEvent.click(await screen.findByTitle('+ Add new ingredient "Lemon Juice"'))
 
-      const comboboxes = screen.getAllByRole('combobox')
-      fireEvent.mouseDown(comboboxes[1])
-      await clickFreshestTitle(fixtureCategory.name)
-
-      const createButton = screen.getByRole('button', { name: 'Create' })
-      await waitFor(() => expect(createButton).not.toBeDisabled())
-      fireEvent.click(createButton)
-
-      await waitFor(() =>
-        expect(onCreateIngredient).toHaveBeenCalledWith({
-          name: 'Lemon Juice',
-          categoryId: fixtureCategory.id,
-        }),
-      )
-      await waitFor(() =>
-        expect(onChange).toHaveBeenCalledWith({
-          categoryId: fixtureCategory.id,
-          ingredientId: createdIngredientId,
-          requiresSpecific: true,
-        }),
-      )
-    })
-
-    it('toggling the in-stock switch off before creating issues a stock-toggle call after creation', async () => {
-      const onToggleStock = vi.fn()
-      stubFetch({ onToggleStock })
-      renderPicker({ categoryId: undefined, ingredientId: null, requiresSpecific: false })
-
-      const combobox = await screen.findByRole('combobox')
-      openPicker()
-      await userEvent.type(combobox, 'Lemon Juice')
-      fireEvent.click(await screen.findByTitle('+ Add new ingredient "Lemon Juice"'))
-
-      const comboboxes = screen.getAllByRole('combobox')
-      fireEvent.mouseDown(comboboxes[1])
-      await clickFreshestTitle(fixtureCategory.name)
-
-      fireEvent.click(screen.getByRole('switch'))
-
-      const createButton = screen.getByRole('button', { name: 'Create' })
-      await waitFor(() => expect(createButton).not.toBeDisabled())
-      fireEvent.click(createButton)
-
-      await waitFor(() => expect(onToggleStock).toHaveBeenCalledWith(createdIngredientId, false))
-    })
-
-    it('"Cancel" dismisses the sub-form without calling useCreateIngredient or onChange', async () => {
-      const onCreateIngredient = vi.fn()
-      const fetchMock = stubFetch({ onCreateIngredient })
-      const { onChange } = renderPicker({
-        categoryId: undefined,
-        ingredientId: null,
-        requiresSpecific: false,
-      })
-
-      const combobox = await screen.findByRole('combobox')
-      openPicker()
-      await userEvent.type(combobox, 'Lemon Juice')
-      fireEvent.click(await screen.findByTitle('+ Add new ingredient "Lemon Juice"'))
-
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-
+      expect(onRequestCreateIngredient).toHaveBeenCalledWith('Lemon Juice')
       expect(screen.queryByText('New ingredient:')).not.toBeInTheDocument()
       expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument()
+    })
+
+    it('never calls useCreateIngredient itself — no POST /api/ingredients is ever issued', async () => {
+      const onCreateIngredient = vi.fn()
+      const fetchMock = stubFetch({ onCreateIngredient })
+      const { onRequestCreateIngredient } = renderPicker({
+        categoryId: undefined,
+        ingredientId: null,
+        requiresSpecific: false,
+      })
+
+      const combobox = await screen.findByRole('combobox')
+      openPicker()
+      await userEvent.type(combobox, 'Lemon Juice')
+      fireEvent.click(await screen.findByTitle('+ Add new ingredient "Lemon Juice"'))
+
+      expect(onRequestCreateIngredient).toHaveBeenCalledWith('Lemon Juice')
       expect(onCreateIngredient).not.toHaveBeenCalled()
-      expect(onChange).not.toHaveBeenCalled()
       expect(
         fetchMock.mock.calls.some(
           ([url, init]) => url === '/api/ingredients' && init?.method === 'POST',

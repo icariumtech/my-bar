@@ -138,6 +138,65 @@ describe('RecipeDetail', () => {
     expect(screen.queryByText('2')).not.toBeInTheDocument()
   })
 
+  // 260826-oqx: a locked ingredient line (requiresSpecific=true, non-null
+  // ingredientName) shows the specific ingredient name, not the category.
+  it('renders the specific ingredientName for a locked ingredient line (requiresSpecific=true)', () => {
+    stub({
+      ingredients: [
+        {
+          ...BASE_RECIPE.ingredients[0],
+          requiresSpecific: true,
+          ingredientId: 'dddddddd-1111-1111-1111-111111111111',
+          ingredientName: 'Buffalo Trace Bourbon',
+          categoryName: 'Whiskey',
+        },
+      ],
+    })
+    render(<RecipeDetail recipeId={BASE_RECIPE.id} onBack={() => {}} />)
+
+    expect(screen.getByText('Buffalo Trace Bourbon')).toBeInTheDocument()
+    expect(screen.queryByText('Whiskey')).not.toBeInTheDocument()
+  })
+
+  // 260826-oqx: requiresSpecific=false always falls back to categoryName,
+  // even when ingredientName is non-null (a substitutable line).
+  it('renders the categoryName for a substitutable line (requiresSpecific=false) even with a non-null ingredientName', () => {
+    stub({
+      ingredients: [
+        {
+          ...BASE_RECIPE.ingredients[0],
+          requiresSpecific: false,
+          ingredientId: 'dddddddd-1111-1111-1111-111111111111',
+          ingredientName: 'Buffalo Trace Bourbon',
+          categoryName: 'Whiskey',
+        },
+      ],
+    })
+    render(<RecipeDetail recipeId={BASE_RECIPE.id} onBack={() => {}} />)
+
+    expect(screen.getByText('Whiskey')).toBeInTheDocument()
+    expect(screen.queryByText('Buffalo Trace Bourbon')).not.toBeInTheDocument()
+  })
+
+  // 260826-oqx: a null ingredientName always falls back to categoryName,
+  // never renders the literal string "undefined".
+  it('renders the categoryName (never "undefined") for a locked line with a null ingredientName', () => {
+    stub({
+      ingredients: [
+        {
+          ...BASE_RECIPE.ingredients[0],
+          requiresSpecific: true,
+          ingredientName: null,
+          categoryName: 'Whiskey',
+        },
+      ],
+    })
+    render(<RecipeDetail recipeId={BASE_RECIPE.id} onBack={() => {}} />)
+
+    expect(screen.getByText('Whiskey')).toBeInTheDocument()
+    expect(screen.queryByText('undefined')).not.toBeInTheDocument()
+  })
+
   it('calls onBack when the back control is tapped', () => {
     stub({})
     const onBack = vi.fn()

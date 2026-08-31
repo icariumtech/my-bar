@@ -12,13 +12,19 @@ import { tag } from './tag.js'
 // selected). requiresSpecific defaults to true (locked) so new
 // specific-ingredient selections are non-substitutable by default; a line
 // with no ingredientId behaves as a plain category match regardless of
-// this flag's value.
+// this flag's value. Quick task 260827-vi7: Barback's IngredientPicker UI
+// no longer exposes any way to set requiresSpecific to false once
+// ingredientId is chosen — new rows always commit requiresSpecific: true,
+// with no schema or default change here. Recipe data created before this
+// change with ingredientId set and requiresSpecific: false continues to be
+// read/written exactly as today; makeableEngine.ts's substitution-status
+// branching for that combination is untouched by this quick task.
 export const recipeIngredientInput = z.object({
   categoryId: z.string().uuid(),
   ingredientId: z.string().uuid().nullable().optional(),
   requiresSpecific: z.boolean().default(true),
   quantity: z.string().trim().min(1).max(20),
-  unit: z.enum(['oz', 'dash', 'splash', 'barspoon', 'muddled', 'part']),
+  unit: z.enum(['oz', 'dash', 'splash', 'barspoon', 'muddled', 'part', 'tsp', 'tbsp', 'top']),
 })
 export type RecipeIngredientInput = z.infer<typeof recipeIngredientInput>
 

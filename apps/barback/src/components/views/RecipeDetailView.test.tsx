@@ -100,4 +100,38 @@ describe('RecipeDetailView', () => {
     expect(screen.getByLabelText('yellow status')).toBeInTheDocument()
     expect(screen.getByLabelText('red status')).toBeInTheDocument()
   })
+
+  // 260826-oqx: the Ingredients list's quantity/unit-prefixed name applies
+  // the locked-vs-category rule — FIXTURE_RECIPE's middle line is locked
+  // (requiresSpecific=true, ingredientName='Lime Juice'), the other two are
+  // plain-category lines (requiresSpecific=false, ingredientName=null).
+  it('shows the specific ingredient name for the locked line and category names for plain-category lines', () => {
+    render(<RecipeDetailView recipe={FIXTURE_RECIPE} onBack={vi.fn()} />)
+
+    expect(screen.getByText('2 oz Rum')).toBeInTheDocument()
+    expect(screen.getByText('1 oz Lime Juice')).toBeInTheDocument()
+    expect(screen.getByText('0.5 oz Simple Syrup')).toBeInTheDocument()
+  })
+
+  it('falls back to the category name when requiresSpecific=false, even with a non-null ingredientName', () => {
+    const recipe = {
+      ...FIXTURE_RECIPE,
+      ingredients: [{ ...FIXTURE_RECIPE.ingredients[1], requiresSpecific: false }],
+    }
+    render(<RecipeDetailView recipe={recipe} onBack={vi.fn()} />)
+
+    expect(screen.getByText('1 oz Juice')).toBeInTheDocument()
+    expect(screen.queryByText('1 oz Lime Juice')).not.toBeInTheDocument()
+  })
+
+  it('falls back to the category name (never "undefined") when ingredientName is null, even with requiresSpecific=true', () => {
+    const recipe = {
+      ...FIXTURE_RECIPE,
+      ingredients: [{ ...FIXTURE_RECIPE.ingredients[1], ingredientName: null }],
+    }
+    render(<RecipeDetailView recipe={recipe} onBack={vi.fn()} />)
+
+    expect(screen.getByText('1 oz Juice')).toBeInTheDocument()
+    expect(screen.queryByText(/undefined/)).not.toBeInTheDocument()
+  })
 })
