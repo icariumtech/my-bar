@@ -16,9 +16,25 @@ set -e
 DB_PATH="${DB_PATH:-./data/my-bar.db}"
 mkdir -p "$(dirname "$DB_PATH")"
 
+# Resolve to an absolute path and export it BEFORE the `cd apps/server`
+# below (needed so `require('better-sqlite3')` resolves — the module has
+# no file context to walk up from in a `node -e` eval). Without this, a
+# relative DB_PATH (including the default above, when the operator leaves
+# DB_PATH unset in .env) would be re-derived against /app/apps/server by
+# every command below (this script's own node/drizzle-kit calls, both of
+# which independently apply the SAME './data/my-bar.db' fallback) instead
+# of /app — the cwd apps/server/src/db/client.ts and drizzle.config.ts
+# actually resolve their own relative default against once the real
+# server process starts. That mismatch means "directory does not exist"
+# for the node -e check below, and would silently initialize the WRONG
+# database file for drizzle-kit push. Exporting one absolute value makes
+# every consumer agree regardless of cwd.
+DB_PATH=$(cd "$(dirname "$DB_PATH")" && pwd)/$(basename "$DB_PATH")
+export DB_PATH
+
 TABLE_COUNT=$(cd apps/server && node -e "
 const Database = require('better-sqlite3');
-const db = new Database(process.env.DB_PATH || './data/my-bar.db');
+const db = new Database(process.env.DB_PATH);
 const row = db.prepare(\"SELECT count(*) AS c FROM sqlite_master WHERE type='table'\").get();
 console.log(row.c);
 db.close();
