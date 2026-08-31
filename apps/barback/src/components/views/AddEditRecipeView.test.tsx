@@ -415,18 +415,26 @@ describe('AddEditRecipeView', () => {
     expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument()
   })
 
-  it('submits the selected unit as its real value, not undefined (G-02-6)', async () => {
-    const fetchMock = stubFetch()
-    renderView()
-    await waitForReferenceDataLoaded(fetchMock)
+  it(
+    'submits the selected unit as its real value, not undefined (G-02-6)',
+    async () => {
+      const fetchMock = stubFetch()
+      renderView()
+      await waitForReferenceDataLoaded(fetchMock)
 
-    await fillBaseRecipe(fetchMock)
+      await fillBaseRecipe(fetchMock)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save Recipe' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Save Recipe' }))
 
-    await waitFor(() => expect(capturedBody).toBeDefined())
-    expect(capturedBody!.ingredients[0].unit).toBe('oz')
-  })
+      await waitFor(() => expect(capturedBody).toBeDefined())
+      expect(capturedBody!.ingredients[0].unit).toBe('oz')
+    },
+    // fillBaseRecipe chains several sequential waitFor/findByTitle polls;
+    // passes in ~700ms locally but has twice exceeded vitest's 5000ms
+    // default under CI's concurrent `pnpm -r test` load (2026-08-31 runs
+    // 33404368822, rerun 99598197214) — not a logic failure.
+    10000,
+  )
 
   it('submits tsp as its real value, and tbsp/top are present as selectable UnitDropdown options', async () => {
     const fetchMock = stubFetch()
