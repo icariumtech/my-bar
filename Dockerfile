@@ -85,6 +85,19 @@ RUN pnpm install --prod --frozen-lockfile --filter @my-bar/server...
 # apps/server/package.json's devDependencies.drizzle-kit.
 RUN npm install -g drizzle-kit@0.31.10
 
+# `drizzle.config.ts` itself does `import { defineConfig } from 'drizzle-kit'`.
+# When the drizzle-kit CLI loads a .ts config file it spawns a loader whose
+# module resolution starts from the CONFIG FILE's own directory
+# (apps/server), walking up through node_modules — a plain global npm
+# install (installed under npm's global prefix, e.g. /usr/local/lib/
+# node_modules) is never on that walk, so `drizzle-kit push` fails with
+# "Cannot find module 'drizzle-kit'" even though the CLI binary itself runs
+# fine. NODE_PATH is Node's documented extra-search-path mechanism —
+# setting it to npm's global root makes every node process in this image
+# (including drizzle-kit's own config-loading subprocess) resolve the
+# global install regardless of cwd.
+ENV NODE_PATH=/usr/local/lib/node_modules
+
 # Only the built artifacts the running server actually needs: its own dist,
 # the three frontend SPA bundles it serves via @fastify/static, and the
 # @my-bar/shared package's compiled output (its package.json "main" points
