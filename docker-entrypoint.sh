@@ -4,17 +4,12 @@ set -e
 DB_PATH="${DB_PATH:-./data/my-bar.db}"
 mkdir -p "$(dirname "$DB_PATH")"
 
-# Resolve to an absolute path and export it BEFORE the migrator call below
-# (needed so `require('better-sqlite3')` resolves — the module has no file
-# context to walk up from in a `node -e` eval). Without this, a relative
-# DB_PATH (including the default above, when the operator leaves DB_PATH
-# unset in .env) would be re-derived against /app/apps/server by the
-# migrator's own './data/my-bar.db' fallback instead of /app — the cwd
-# apps/server/src/db/client.ts actually resolves its own relative default
-# against once the real server process starts. That mismatch means
-# "directory does not exist" for the migrator, and would silently
-# initialize the WRONG database file. Exporting one absolute value makes
-# every consumer agree regardless of cwd.
+# Resolve to an absolute path and export it before anything below opens the
+# database. Everything here (this script, the migrator, and the exec'd
+# server) already runs from a consistent cwd (/app, WORKDIR), so this isn't
+# masking a cwd mismatch — it's just making the resolved path explicit and
+# unambiguous in the startup log, and guarding against any future step that
+# might change cwd before opening the database.
 DB_PATH=$(cd "$(dirname "$DB_PATH")" && pwd)/$(basename "$DB_PATH")
 export DB_PATH
 

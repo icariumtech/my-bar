@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-08-31)
 Phase: Milestone v1.1 complete
 Plan: —
 Status: Awaiting next milestone
-Last activity: 2026-08-31 — Milestone v1.1 completed and archived
+Last activity: 2026-09-01 - Completed quick task 260901-f9a: Replace docker-entrypoint.sh's push-based schema init with drizzle-orm's built-in migration system
 
 ## Performance Metrics
 
@@ -150,6 +150,7 @@ None yet.
 
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
+| 260901-f9a | Replace docker-entrypoint.sh's push-based schema init with drizzle-orm's built-in migration system (generated migration files + migrate() applied on every container start) | 2026-09-01 | 1e1ad46 | [260901-f9a-replace-docker-entrypoint-sh-s-push-base](./quick/260901-f9a-replace-docker-entrypoint-sh-s-push-base/) |
 
 ### Roadmap Evolution
 
