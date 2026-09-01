@@ -9,6 +9,8 @@
     "start": "node dist/index.js",
     "test": "vitest run",
     "db:push": "drizzle-kit push",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node dist/db/migrate.js",
     "db:seed": "tsx src/db/seed.ts",
     "eval:bottles": "tsx scripts/eval-bottle-lookup.ts"
   },
