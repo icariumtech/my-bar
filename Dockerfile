@@ -76,28 +76,6 @@ COPY packages/shared/package.json ./packages/shared/package.json
 
 RUN pnpm install --prod --frozen-lockfile --filter @my-bar/server...
 
-# drizzle-kit as a standalone global CLI (npm, not pnpm) — deliberately NOT
-# added to @my-bar/server's pnpm-managed dependency graph. It's a devDependency
-# there for local `pnpm db:push`, and pulling it in via pnpm would drag in
-# devDependency-tier resolution for the whole filtered install; a global npm
-# install keeps it isolated and this stage's pnpm install --prod above still
-# excludes every other devDependency. Version pinned to match
-# apps/server/package.json's devDependencies.drizzle-kit.
-RUN npm install -g drizzle-kit@0.31.10
-
-# `drizzle.config.ts` itself does `import { defineConfig } from 'drizzle-kit'`.
-# When the drizzle-kit CLI loads a .ts config file it spawns a loader whose
-# module resolution starts from the CONFIG FILE's own directory
-# (apps/server), walking up through node_modules — a plain global npm
-# install (installed under npm's global prefix, e.g. /usr/local/lib/
-# node_modules) is never on that walk, so `drizzle-kit push` fails with
-# "Cannot find module 'drizzle-kit'" even though the CLI binary itself runs
-# fine. NODE_PATH is Node's documented extra-search-path mechanism —
-# setting it to npm's global root makes every node process in this image
-# (including drizzle-kit's own config-loading subprocess) resolve the
-# global install regardless of cwd.
-ENV NODE_PATH=/usr/local/lib/node_modules
-
 # Only the built artifacts the running server actually needs: its own dist,
 # the three frontend SPA bundles it serves via @fastify/static, and the
 # @my-bar/shared package's compiled output (its package.json "main" points
@@ -109,11 +87,14 @@ COPY --from=builder /app/apps/patron/dist ./apps/patron/dist
 COPY --from=builder /app/apps/bartender/dist ./apps/bartender/dist
 COPY --from=builder /app/packages/shared/dist ./packages/shared/dist
 
-# Schema source drizzle-kit needs at container startup (see
-# docker-entrypoint.sh) — schema.ts has no local imports (drizzle-orm/
-# sqlite-core only), so this is the complete set of source files required.
-COPY apps/server/drizzle.config.ts ./apps/server/drizzle.config.ts
-COPY apps/server/src/db/schema.ts ./apps/server/src/db/schema.ts
+# Generated migration SQL + drizzle-kit bookkeeping (0000_baseline.sql,
+# meta/_journal.json, meta/0000_snapshot.json) that docker-entrypoint.sh's
+# unconditional `node apps/server/dist/db/migrate.js` step reads on every
+# container start. The runtime image no longer shells out to the
+# drizzle-kit CLI at all — drizzle-orm's own migrate() (a real
+# @my-bar/server dependency, already installed above) reads these files
+# directly.
+COPY --from=builder /app/apps/server/drizzle ./apps/server/drizzle
 
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 RUN chmod +x ./docker-entrypoint.sh
