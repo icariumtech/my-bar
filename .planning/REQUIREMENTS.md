@@ -64,34 +64,32 @@ Explicitly excluded from v1.2. Documented to prevent scope creep.
 
 ## Traceability
 
-Populated during roadmap creation.
-
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| SUBST-01 | TBD | Pending |
-| SUBST-02 | TBD | Pending |
-| SUBST-03 | TBD | Pending |
-| SUBST-04 | TBD | Pending |
-| PICK-01 | TBD | Pending |
-| PICK-02 | TBD | Pending |
-| CATH-01 | TBD | Pending |
-| CATH-02 | TBD | Pending |
-| CATH-03 | TBD | Pending |
-| CATH-04 | TBD | Pending |
-| CATH-05 | TBD | Pending |
-| TASTE-01 | TBD | Pending |
-| TASTE-02 | TBD | Pending |
-| MCP-01 | TBD | Pending |
-| MCP-02 | TBD | Pending |
-| MCP-03 | TBD | Pending |
-| UI-01 | TBD | Pending |
-| UI-02 | TBD | Pending |
+| SUBST-01 | Phase 10 | Pending |
+| SUBST-02 | Phase 10 | Pending |
+| SUBST-03 | Phase 10 | Pending |
+| SUBST-04 | Phase 10 | Pending |
+| PICK-01 | Phase 10 | Pending |
+| PICK-02 | Phase 10 | Pending |
+| CATH-01 | Phase 9 | Pending |
+| CATH-02 | Phase 9 | Pending |
+| CATH-03 | Phase 9 | Pending |
+| CATH-04 | Phase 9 | Pending |
+| CATH-05 | Phase 11 | Pending |
+| TASTE-01 | Phase 11 | Pending |
+| TASTE-02 | Phase 11 | Pending |
+| MCP-01 | Phase 12 | Pending |
+| MCP-02 | Phase 12 | Pending |
+| MCP-03 | Phase 12 | Pending |
+| UI-01 | Phase 9 | Pending |
+| UI-02 | Phase 9 | Pending |
 
 **Coverage:**
 - v1 requirements: 18 total
-- Mapped to phases: 0
-- Unmapped: 18 ⚠️ (roadmap creation pending)
+- Mapped to phases: 18
+- Unmapped: 0 ✓
 
 ---
 *Requirements defined: 2026-09-03*
-*Last updated: 2026-09-03 after initial definition*
+*Last updated: 2026-09-03 after ROADMAP.md creation — 18/18 requirements mapped across Phases 9-12, 100% coverage*
