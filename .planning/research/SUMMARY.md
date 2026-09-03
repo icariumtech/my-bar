@@ -1,103 +1,173 @@
 # Project Research Summary
 
-**Project:** My Bar
-**Domain:** Home bar management and ordering system — self-hosted, local-network, multi-interface, real-time inventory, AI-assisted
-**Researched:** 2026-08-20 (v1.1 milestone: Docker, AI Bottle Photo Recognition, MCP Server)
-**Confidence:** HIGH (stack and patterns) / MEDIUM-HIGH (feature scope) / MEDIUM (Docker/MCP pitfalls need hands-on validation)
-
----
+**Project:** My Bar v1.2 "Bar Intelligence"
+**Domain:** Home bar management system with hierarchical ingredient categorization, AI-assisted recipe substitution, and chat-driven API access
+**Researched:** 2026-09-03
+**Confidence:** MEDIUM-HIGH
 
 ## Executive Summary
 
-v1.0 shipped the core three-interface system (Patron ordering kiosk, Bartender recipe/queue console, Barback mobile inventory) unified by a single source-of-truth Fastify REST API and real-time sync via Socket.IO. v1.1 adds three features that all deliberately preserve that single-source-of-truth guarantee: Docker containerization for real deployment, AI bottle photo recognition (Claude Vision) replacing UPC scanning, and an MCP server so recipes/inventory can be managed via chat.
+v1.2 "Bar Intelligence" adds 8 interconnected features to My Bar's existing Fastify/React/SQLite stack with **only one new dependency** (`@modelcontextprotocol/sdk`). The milestone transforms the flat ingredient taxonomy into a hierarchical parent-child structure that unifies recipe lookup, substitution logic, AI-driven re-categorization, and new chat-driven access patterns. The recommended approach is to build in three phases, starting with hierarchical categories as the foundation (it unblocks 5 downstream features), followed by AI-driven substitutions and category backfill with human review, and ending with optional enhancements (brand preferences and MCP server).
 
-**Recommended approach:** All three v1.1 features are additive and delegate to the existing Fastify REST API rather than introducing new data paths. Docker containerization is pure packaging (multi-stage Dockerfile + compose.yml, no app code changes). AI bottle recognition adds one new endpoint using the same Claude Vision + Zod structured-output pattern already planned for AI recipe-photo import. The MCP server is a new, mostly-standalone process that calls the existing REST API — never the database directly — preserving the "REST is truth" architecture that makes the makeable-status guarantee trustworthy.
+The central risk is **data governance during AI-driven category re-assignments**: without a two-step reconciliation UI and audit trail (matching the existing Phase 8 web-lookup pattern), the backfill operation silently overwrites the owner's manual category assignments, destroying curated work. Secondary risks are **MCP server authentication** (an unauthenticated API on a shared home LAN is a data-integrity risk requiring localhost binding and rate limiting) and **substitution graph validation** (circular references and incompatible category matches can break recipe makeable computation). All risks have clear, documented prevention strategies that are essential to implement, not optional refinements.
 
-**Key risks & mitigations:**
-- **better-sqlite3 native bindings on ARM64 in Docker:** pnpm 10+ blocks postinstall scripts by default, and Pi may lack prebuilt ARM64 binaries — enable build-from-source in `.npmrc`, include build tools in the Docker image, and test on real Pi hardware before shipping.
-- **SQLite WAL corruption with Docker bind mounts:** mount the entire `data/` directory (not just the `.db` file) so `.db-shm`/`.db-wal` live on the same persistent volume; avoid network filesystems.
-- **Claude Vision hallucination on bottle photos:** never auto-save — always show the extracted data for review/confirmation before writing, with a confidence signal and manual-entry fallback.
-- **MCP schema mismatch / unauthenticated write access:** validate every recipe/ingredient write against the live database (exact category/ingredient list), and keep the MCP server LAN-only per this project's existing no-auth trust model — document that boundary rather than trying to bolt on auth.
-
----
+Research reveals that the existing My Bar architecture is well-positioned for these additions—Drizzle ORM's self-referencing foreign key support handles hierarchical categories cleanly, Socket.IO broadcast patterns already exist for cache invalidation, and Claude's Vision + web_search tools (used in Phase 6/8) are proven. The build order, schema changes, and pitfall mitigations are straightforward if followed rigorously.
 
 ## Key Findings
 
-### Stack Additions for v1.1
+### Recommended Stack
 
-- **Docker base image: `node:22-slim`** — official ARM64-native image, matches the existing Node 22 stack, small footprint. Use the *same* image for the build and runtime stages to avoid libc mismatches between build-time and run-time native bindings.
-- **better-sqlite3 on ARM64:** must compile its native `.node` binding **inside** the container for the target architecture — never copy a host-built `node_modules` in. Enable pnpm's `postinstall` scripts (blocked by default in pnpm 10+) via `.npmrc`, and include a build toolchain (or verify a prebuilt ARM64 binary exists for the pinned better-sqlite3 version) in the image.
-- **Claude Vision model: Sonnet 5** for bottle-photo → structured-JSON extraction — meaningfully more visual tokens/reliability than Haiku for this kind of multi-label recognition task, at negligible cost for this project's volume (≈$0.001/extraction). `messages.parse()` + Zod works identically for vision input as for text input — no new SDK pattern needed. Haiku 4.5 is a viable cheaper fallback if real-world accuracy testing shows it's sufficient.
-- **MCP TypeScript SDK: `@modelcontextprotocol/sdk` v1.30.0 (stable)** — v2 is beta/pre-GA, stick with v1 for now. **Transport: stdio** for the primary use case (Claude Code invoking it locally/via SSH) — simplest, no auth/TLS surface to manage. HTTP/SSE transport is only worth adding later if a second, non-Claude-Code MCP client needs LAN-wide access.
+v1.2 requires **minimal new dependencies**. The existing tech stack (Fastify, React, Drizzle ORM, better-sqlite3, @anthropic-ai/sdk) already supports all 8 features via schema extensions and prompt refinement.
 
-### Feature Scope for v1.1
+**New package (required once):**
+- `@modelcontextprotocol/sdk` (v1.11.x for stability or v2.x for latest spec) — provides MCP tool definitions and server bootstrap; deployed as an in-process Fastify plugin, not a separate process
 
-**Docker Containerization**
-- Table stakes: multi-stage Dockerfile, `compose.yml`, persistent SQLite storage via bind mount, `restart: unless-stopped`.
-- Deliberately out of scope for this project's scale: TLS/reverse proxy, splitting into multiple containers, Kubernetes, multi-arch CI publishing, secrets baked into the image. (Matches the already-decided "same repo, no split deploy repo, no CI image publish" call made earlier in this milestone's planning.)
-- Rough complexity: small — this is packaging, not new functionality.
+**Core technologies (no upgrades needed):**
+- **Drizzle ORM 0.45.x**: Self-referencing foreign keys + many-to-many relations; recursive CTE for hierarchical queries
+- **@anthropic-ai/sdk 0.116.x**: Vision + web_search already proven in Phase 6/8
+- **better-sqlite3 13.x**: Scales cleanly to hierarchical queries and 10x ingredient count
+- **Fastify 5.x + Socket.IO 4.8.x**: Event broadcast extends to new inventory/category/substitution changes
 
-**AI Bottle Photo Recognition**
-- Table stakes: camera capture from the Barback client, a server-side Claude Vision call with structured output, a review-before-save step showing the extracted data in the add-ingredient form, and a manual-entry fallback if recognition fails or confidence is low.
-- Worth adding: a confidence signal and a "retry photo" affordance so a bad photo doesn't dead-end the flow into manual entry immediately.
-- Explicitly not needed: barcode/UPC handling of any kind (superseded), or any attempt to identify exact fill level/proof from the photo — name, category, and other clearly visible label details are enough to prefill the form.
+### Expected Features
 
-**MCP Server**
-- Table stakes: recipe creation from a link/pasted text/video description, and ingredient/category add-edit tools — all going through the existing REST API, with a confirmation step before any write that a human should see (matches this project's existing "review before save" pattern from AI recipe-photo import).
-- Worth deferring past the first MCP pass: URL-scraping robustness for arbitrary recipe sites and YouTube transcript extraction are genuinely variable in reliability — start with "paste the text/description yourself, or give me a link and I'll try to fetch it" rather than building a bespoke scraper up front.
-- Architecture: standalone Node process (new workspace, e.g. `apps/mcp`), stdio transport, zero direct database access — every tool call goes through `/api/recipes`, `/api/ingredients`, `/api/categories`, `/api/glassware`.
+**Table Stakes (v1.2 active):**
+- **Alphabetical sorting** — currently missing; users expect A-Z order on bottle/recipe lists
 
-### Architecture Integration
+**Differentiators (v1.2 active):**
+1. **Hierarchical ingredient categories** — Parent/child taxonomy (Brandy → Apple Brandy, Pear Brandy); unblocks 5 downstream features
+2. **Ingredient substitution metadata** — Flat list of substitutes per bottle (e.g., Campari → [St. Agrestis, Cappelletti])
+3. **AI-assisted substitution suggestions** — Claude recommends makeable alternatives when recipe missing ingredient
+4. **Recipe-line preferred pick** — Optional brand pointer (informational; doesn't affect makeable status)
+5. **AI bottle-recognition improvements** — Tasting-notes extraction refined; auto-assigns hierarchical categories
+6. **Category backfill pass** — Owner-triggered re-categorization of existing ~50–100 bottles with mandatory human review
+7. **MCP server** — REST API exposed as MCP tools for chat-driven access (Claude Desktop/Code integration)
 
-All three features integrate without touching the "REST is truth" architecture:
+### Architecture Approach
 
-- **Docker** is pure packaging: a multi-stage build that installs the pnpm workspace once, builds `packages/shared` then all three Vite SPAs then the server, and produces one runtime image that serves everything exactly as the Fastify process already does locally (static bundles + API + Socket.IO, no reverse proxy). No app-code changes required.
-- **AI bottle recognition** adds one new Fastify route (e.g. `POST /api/ingredients/recognize-photo`) that accepts an image from the Barback client, calls Claude server-side (the API key never reaches the browser, consistent with this project's existing constraint), and returns structured data for the client to prefill. This is the same Claude Vision + Zod pattern the already-planned AI recipe-photo-import feature will use — worth building the extraction helper once and reusing it for both.
-- **MCP server** is a stateless protocol translator: a new workspace that implements MCP tools which call the existing REST endpoints and return their results. No new business logic, no direct database access — mirrors janus-console's `mcp_server.py` pattern (a standalone process delegating everything to the main app's REST API), but in TypeScript to match this project's stack.
+v1.2 integrates into existing monorepo with four schema additions, one refactored computation engine, three new REST endpoints, one MCP plugin.
 
-**Suggested build order within v1.1:** AI bottle recognition first (establishes the shared Claude Vision + Zod extraction pattern, no dependency on the other two), then the MCP server (can reuse that pattern for recipe extraction from text/links), then Docker last (pure packaging of whatever exists at that point — no reason to containerize before the other two features are done).
+**Key decisions:**
+- **Hierarchical categories**: Self-referencing `parentId` FK (not closure table; 2–3 level depth only)
+- **Substitutes**: Asymmetric many-to-many junction table (A can substitute for B; direction matters)
+- **computeMakeable()**: Expands category matching from exact match to hierarchical match via recursive CTE
+- **MCP deployment**: In-process Fastify plugin, not separate process (shares SQLite DB, Socket.IO sync automatic)
+
+**Build order** (dependency-driven): Hierarchical Categories → Substitution Metadata → AI Suggestions → Category Backfill → Alphabetical Sorting → Bottle Recognition → MCP Server
 
 ### Critical Pitfalls
 
-1. **better-sqlite3 native bindings not compiled for the container's architecture (Docker).** pnpm 10+ blocks postinstall scripts by default, so the native `.node` binding may never get built inside the image. Enable postinstall scripts explicitly, include build tools in the Dockerfile, and test the actual built image on ARM64 (real Pi hardware or `docker buildx --platform linux/arm64`) before considering this done — don't assume x86 dev-machine success carries over.
-2. **SQLite WAL file corruption from a partial bind mount (Docker).** WAL mode uses sidecar `.db-shm`/`.db-wal` files for coordination; mounting only the `.db` file (not the whole `data/` directory) leaves those sidecars in the container's ephemeral layer, risking corruption on restart. Mount the entire data directory as one volume, and avoid network filesystems (NFS/CIFS) for the mount target.
-3. **Claude Vision rejects HEIC (iPhone default photo format) and can mis-orient converted images.** If the Barback client is used from an iPhone, photos may arrive as HEIC (unsupported by Claude Vision, which wants JPEG/PNG/GIF/WebP) or lose correct EXIF rotation on conversion. Convert client-side to JPEG with rotation preserved before upload.
-4. **Confident hallucination on bottle identification.** Claude can return a plausible-looking but wrong bottle identification with no explicit uncertainty flag. The review-before-save gate already planned for this feature is the correct mitigation — treat it as non-negotiable, not a nice-to-have.
-5. **MCP schema mismatch between unstructured recipe input and the app's structured schema.** Real-world recipes/videos describe ingredients in free text; the app requires referential integrity (ingredient/category IDs that actually exist). Validate every MCP-driven recipe creation against the live ingredient/category list before writing, and confirm with the user rather than silently creating orphaned or mismatched references.
-6. **Unauthenticated MCP write access with no guardrails.** This project's no-auth model is an accepted, deliberate constraint (LAN-only, trusted users) — but a write-capable MCP tool with no rate limiting or audit trail could still let a misfiring agent loop and create many duplicate/bad records. A lightweight safeguard (confirm-before-write, and/or a simple rate limit) is worth including even without full authentication.
+**Top 5 pitfalls requiring essential prevention (not optional refinements):**
 
----
+1. **Hierarchical Category Migration Orphaning Recipe Lines** — Retrofitting parent-child structure onto flat category references risks orphaning existing recipe lines if migration doesn't validate references persist. **Prevention:** Three-phase migration (add column → validate references → make nullable); backward-compatible category lookup; test on production data dump.
+
+2. **AI-Driven Re-Categorization Silently Overwriting Manual Assignments** — Without two-step reconciliation UI (matching Phase 8's web-lookup pattern), backfill overwrites owner's curated categories with Claude suggestions, destroying hours of manual work with no audit trail. **Prevention:** Two-step backfill with mandatory human review; comprehensive audit logging; confidence scores from Claude; never silent overwrites.
+
+3. **Circular Substitution References** — A→B→C→A cycles in substitutes graph cause infinite recursion, crashing API or returning wrong makeable status. **Prevention:** Cycle detection at write time; visited set in traversal; limit recursion depth; graph-based unit tests.
+
+4. **MCP Server Exposed on Home Network with No Authentication** — Binding to `0.0.0.0` with no auth allows any LAN device to create/delete recipes, corrupt database, with no audit trail. **Prevention:** Localhost-only binding by default; reverse proxy with auth for remote access; rate limiting; audit logging for all writes.
+
+5. **Incompatible Substitutes Breaking Makeable Status** — Syrup suggested as substitute for Lime Juice ruins drinks or marks recipe makeable when it shouldn't be. **Prevention:** Require substitutes to match category (or parent/child); tag by compatibility level (Exact/Partial/Emergency); never use Emergency in makeable computation; validate at write time.
+
+Additional moderate pitfalls: Web-search rate limits mid-backfill (implement exponential backoff + resume), stale web-search results (include label/tasting notes in query, require manual confirmation), alphabetical sorting breaking insertion-order assumptions (sort client-side instead), backward compatibility breaks (default to empty arrays for old records).
 
 ## Implications for Roadmap
 
-The three already-drafted phases (5: Docker, 6: AI Bottle Photo Recognition, 7: MCP Server) map cleanly onto this research, with one adjustment worth considering: **build order**. The roadmap currently sequences Docker (5) → AI Bottle Recognition (6) → MCP Server (7), but this research suggests AI Bottle Recognition and MCP Server share a Claude Vision/structured-extraction pattern worth building once, and neither depends on Docker at all — Docker only depends on whatever code exists being ready to package. Consider building AI Bottle Recognition and/or MCP Server before Docker, or explicitly building the shared "Claude structured-extraction" helper as part of whichever ships first so the other can reuse it.
+### Suggested Phase Structure
 
-**Suggested phase-level flags for planning:**
-- **Docker phase:** flag ARM64/Pi-hardware validation as a required verification step, not just a "should work" assumption — better-sqlite3 native bindings and WAL-on-bind-mount are both real, documented failure modes at this exact intersection (Node + SQLite + ARM64 + Docker).
-- **AI Bottle Recognition phase:** require the review-before-save UI as a hard requirement, not a stretch goal — confident hallucination is a documented Claude Vision failure mode, not a hypothetical.
-- **MCP Server phase:** require validation-against-live-data before any write, and decide explicitly whether a lightweight rate limit or confirmation step is in scope for v1.1 or deferred.
+**Phase 1: Hierarchical Categories + Substitution Foundation**
+- Hierarchical category schema (parentId FK + Drizzle relations) + migrations with validation
+- Updated computeMakeable() for hierarchical category matching
+- Ingredient substitution metadata schema + Barback UI for managing substitutes
+- Recipe-line preferred-ingredient schema + Barback UI
+- Alphabetical sorting on ingredient/recipe lists (addresses table stakes gap)
+- Full test coverage for hierarchical queries + backward compatibility with flat categories
+- **Delivers:** Schema foundation unblocking 5 downstream features; addresses missing table stakes feature
 
-**Genuinely open questions to resolve during requirements/planning (not answerable from research alone):**
-- Real-world Claude Vision accuracy on actual bottle photos (label wear, backlighting, generic/house-brand bottles) — no substitute for testing on real bottles once built.
-- Whether "send a link" for MCP recipe creation should attempt to fetch/parse the URL server-side, or simply ask the user to paste the relevant text — research suggests starting simple (paste text) and treating URL-fetching as a stretch goal, not a hard requirement.
+**Phase 2a: AI-Assisted Substitution Suggestions**
+- New endpoint: GET /api/recipes/:recipeId/substitutions
+- Claude Sonnet 5 integration for substitution ranking (reuses existing SDK)
+- Bartender/Patron UI displaying read-only suggestions on yellow/red lines (no auto-substitution)
+- Socket.IO events for suggestion cache invalidation
 
----
+**Phase 2b: Category Backfill Pass with Mandatory Human Review**
+- Claude Vision + web_search integration for category suggestions (reuses Phase 6/8 patterns)
+- Two-step reconciliation UI: (1) AI suggests, (2) owner approves/rejects/edits each suggestion
+- Comprehensive audit logging (tracks all changes with source/confidence/reason)
+- Exponential backoff for web_search rate limits
+- Progress tracking + ability to resume partial backfill
+
+**Phase 2c: AI Bottle-Recognition Improvements**
+- Enhanced Claude Vision prompts (tasting-notes: specific descriptors, negative examples, confidence scores)
+- Web-search verification (existing Phase 8 pattern)
+- Auto-assigns hierarchical categories during ingredient add flow
+
+**Phase 3: Optional Enhancements**
+- Phase 3a: Preferred-pick UX (Bartender displays "prefers Carpano, but you have Noilly Prat")
+- Phase 3b: MCP server (in-process Fastify plugin; localhost-only; rate limiting + audit logging)
+
+### Phase Ordering Rationale
+
+1. **Hierarchical Categories first** — Unblocks 5 downstream features; requires careful migration to avoid orphaning existing recipe lines; once solid, everything else builds cleanly
+2. **Substitution metadata + preferred picks in Phase 1** — Both additive schema changes with no inter-dependency; low risk; can test independently
+3. **AI suggestions + backfill in Phase 2** — Only make sense after Phase 1 foundation solid; backfill specifically needs two-step review pattern that cannot be added retroactively
+4. **Sorting parallel to Phase 1–2** — Independent feature; addresses table stakes gap; low complexity
+5. **MCP server last** — Benefits from all other APIs stable and well-tested; good final integration test
+
+### Research Flags
+
+**Phases needing planning-phase research:**
+- **Phase 2b (Category Backfill)**: Benchmark Claude's hierarchical category-assignment accuracy on 20–30 real ingredients; establish confidence threshold for review gates
+- **Phase 2a/2b (Web Search)**: Confirm organization's web_search rate limit and cost model; may require Anthropic Batches API
+- **Phase 2a (Substitution Ranking)**: Clarify bartender domain expertise on how to rank substitution "fit" (flavor profile? ABV? Mouthfeel? Context-dependent?)
+- **Phase 3b (MCP Scope)**: Decide which endpoints to expose (CRUD only vs. including AI features like bottle recognition)
+
+**Phases with standard patterns (skip research-phase):**
+- **Phase 1 (Hierarchical Categories)**: Drizzle self-referencing FK well-documented; recursive CTE standard SQL; migration strategy follows SQL best practices
+- **Phase 2c (Bottle Recognition)**: Claude Vision + web_search proven in Phase 6/8; tasting-notes extraction is prompt engineering (established Anthropic best practices)
+- **Phase 3a (Preferred Pick UX)**: Simple read-only display; standard React patterns; no complex state management
 
 ## Confidence Assessment
 
-| Area | Confidence | Reasoning |
-|------|------------|-----------|
-| Stack | HIGH | Version-pinned choices cross-checked against npm registry and official docs |
-| Features | MEDIUM-HIGH | Scope and complexity estimates reasonable, but real-world accuracy (Vision) and reliability (MCP over home network) are untested |
-| Architecture | HIGH | All three features slot into the existing "REST is truth" pattern with no structural changes |
-| Pitfalls | MEDIUM | SQLite/Docker interaction risks are well-documented; Claude Vision and MCP-specific pitfalls are directionally correct but benefit from hands-on validation during implementation |
+| Area | Confidence | Notes |
+|------|------------|-------|
+| **Stack** | HIGH | Versions verified live (2026-09-03). Only one new library (@modelcontextprotocol/sdk v1.11.x proven stable, 63k+ dependents). Existing stack already supports all features. |
+| **Features** | MEDIUM-HIGH | Table stakes + differentiators validated across multiple cocktail apps. Hierarchical taxonomy confirmed by bartending literature (Diffords, CocktailWonk, Tales of the Cocktail). UX patterns (substitution best practices) rigorous (Baymard Institute grocery research: 76% friction on upfront decisions applies directly). |
+| **Architecture** | HIGH | Based on codebase review of existing My Bar schemas and patterns. Drizzle ORM self-referencing FK + many-to-many + recursive CTE well-documented and proven. MCP in-process plugin pattern aligns with existing Fastify bootstrap. No novel integration surprises. |
+| **Pitfalls** | MEDIUM | Database migration best practices well-established (SQL docs, Baeldung, SQLite corruption guides). AI data governance from arXiv papers + Anthropic official docs + Cloud Security Alliance guidance. MCP security from Microsoft, TrueFoundry, Trend Micro. Substitution ontology from FoodOn. One gap: no published research on how real bartenders rank substitution "fit"—requires domain expert input during Phase 2a planning. |
 
----
+**Overall Confidence: MEDIUM-HIGH**
+
+### Gaps to Address During Execution
+
+1. **Substitution ranking criteria** — How do real bartenders score "fit"? Flavor profile? ABV parity? Mouthfeel/body? Context-dependent cocktail balance? Recommend gathering criteria from owner during Phase 2a planning.
+
+2. **Category assignment accuracy benchmark** — Claude's hierarchical category-assignment accuracy untested on this dataset. Recommend Phase 2b planning to test on 20–30 sample bottles; measure precision/recall; establish confidence threshold.
+
+3. **MCP server scope** — Which REST endpoints should MCP server expose? Start narrow (ingredient/recipe CRUD only); expand to AI features (bottle recognition) later if demand justifies.
+
+4. **Brand preference UX placement** — Where should "preferred brand" appear in Bartender/Patron UX (recipe detail page? Ingredient selector? Hint badge?)? Needs design mockup.
+
+5. **Web-search tool rate limits** — Confirm organization's current limit and cost model. Estimate API costs for ~100 ingredient backfill. Consider Anthropic Batches API to spread costs across hours.
 
 ## Sources
 
-- npm registry (`@modelcontextprotocol/sdk` version history), Docker Hub (`node:22-slim`, ARM64 image tags)
-- Anthropic Platform Docs — structured outputs (`messages.parse()` + Zod), Vision API, current model recommendations
-- Official SQLite documentation on WAL mode and known corruption modes (partial bind mounts, network filesystems)
-- GitHub issues — better-sqlite3 native binding builds under pnpm 10+ postinstall restrictions, ARM64 compilation
-- janus-console (`mcp_server.py`) and janus-deploy (`compose.yml`) — sibling-project reference patterns for MCP server delegation and Docker Compose homelab deployment, already reviewed directly in this project's own repo tree
+### Primary (HIGH confidence — official/authoritative)
+
+- npm registry live checks (2026-09-03) — Node.js 22.x LTS, TypeScript 5.x, Fastify 5.x, React 19.x, better-sqlite3 13.x, Drizzle 0.45.x, Socket.IO 4.8.x, @anthropic-ai/sdk 0.116.x
+- Anthropic Claude API documentation — Vision input, web_search tool, structured outputs, rate limits, pricing
+- Model Context Protocol TypeScript SDK — v1.11.x stable line (63k+ dependent projects); v2.x latest
+- Drizzle ORM documentation — Self-referencing FK, many-to-many relations, recursive CTE integration, better-sqlite3 driver
+- SQLite official documentation — Recursive CTE syntax and performance (3.8.3+)
+- My Bar codebase review — Existing schema (categories, recipeIngredients, ingredients), makeableEngine tri-state logic, Socket.IO event patterns, Fastify bootstrapping
+
+### Secondary (MEDIUM confidence — industry consensus, multiple independent sources)
+
+- Diffords Guide, Tales of the Cocktail, CocktailWonk — Hierarchical liqueur/spirits taxonomy
+- Baymard Institute — Online grocery UX research on substitution best practices ("ask only when needed"; 76% friction on upfront decisions)
+- FoodOn ontology — Directional substitution relationships and compatibility levels
+- LiqueurAuthority — Validated liqueur sub-categories (Amaro/Aperitivo/Herbal distinctions)
+
+### Tertiary (LOW confidence — single source or inference)
+
+- Cocktail Party app — Only publicly documented app with recipe-line brand-preference feature
+- TheCocktailDB API — Explicitly lacks substitution field (informs design decision)

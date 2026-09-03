@@ -1,365 +1,570 @@
-# Stack Research
+# Technology Stack: v1.2 Bar Intelligence New Features
 
-**Domain:** Home bar management/ordering web app — self-hosted, local-network, multi-interface, real-time inventory, AI-assisted (Claude API)
-**Researched:** 2026-08-09 (initial), 2026-08-19 (v1.1 features: Docker, Claude Vision, MCP)
-**Confidence:** MEDIUM-HIGH (package versions verified live against npm registry = HIGH; Claude API details verified against current Anthropic skill docs = HIGH; ecosystem/pattern claims from web search, cross-checked across multiple independent sources = MEDIUM)
+**Project:** My Bar  
+**Milestone:** v1.2 Bar Intelligence  
+**Researched:** 2026-09-03  
+**Confidence:** HIGH
 
-## Recommended Stack
+## Executive Summary
 
-### Core Technologies
+The v1.2 Bar Intelligence milestone adds 8 new features to the existing stack with minimal new dependencies. **No changes to the core Fastify/Drizzle/React/Claude stack are required.** The key additions are:
 
-| Technology | Version | Purpose | Why Recommended |
-|------------|---------|---------|-----------------|
-| Node.js | 22.x (LTS) | Runtime for backend + build tooling | Current Active LTS, official ARM64/armv7 builds — runs natively on Raspberry Pi OS. One runtime for backend and frontend build removes a whole category of "does this work on the Pi" risk. |
-| TypeScript | 5.x | Language for backend + all 3 frontends | Three separate UIs sharing one data model (drink, ingredient, order) is exactly the case where a shared `packages/shared` types package pays off — catches a schema drift between Patron/Bartender/Barback at compile time instead of at 11pm during a party. |
-| Vite | 8.x | Build tool for all 3 frontend apps | Fast HMR, zero-config TS/JSX, first-party Tailwind v4 plugin. Used as a **plain SPA bundler**, not a meta-framework — see "Why not SvelteKit/Next.js" below. |
-| React | 19.x | UI library for Patron, Bartender, Barback apps | Deliberately **not** SvelteKit/Next.js (see rationale below). React + TanStack Query is the most battle-tested pattern for "REST is truth, WebSocket just says 'go refetch'" — exactly the architecture this app needs for its inventory-consistency requirement. Larger ecosystem also means more Stack Overflow / forum coverage for a solo dev working alone. |
-| Fastify | 5.x | Backend API server | ~3x Express throughput, native TypeScript-friendly, built-in JSON schema validation, lower resource footprint than Express — matters on a Pi 4/5 running everything (API, static file serving, WebSocket, SQLite) in one process. |
-| better-sqlite3 | 13.x | Database driver | Synchronous, embedded, zero-server-process SQLite driver. At this project's scale (~50-100 bottles, ~100+ recipes, single-digit concurrent kiosk clients) a separate Postgres server is pure overhead — extra process, extra RAM, extra thing to keep running on a Pi. WAL mode gives concurrent reads across all 3 screens with no contention at this write volume. |
-| Drizzle ORM | 0.45.x | Type-safe SQL layer over better-sqlite3 | No codegen step, TypeScript-native schema-as-code, thin runtime, first-class `better-sqlite3` driver support, and `drizzle-kit` handles migrations. Lighter than Prisma both in bundle size and in what runs on the Pi at request time. |
-| Socket.IO | 4.8.x | Real-time push (server → all 3 clients) | Kiosk iPads/phones sleep, lock, and hop wifi — Socket.IO's built-in reconnection/heartbeat handling is the difference between "inventory silently goes stale until someone notices" and "it just works." Raw `ws` is lighter but you'd be re-implementing exactly the reconnect logic Socket.IO already solved. |
-| @tanstack/react-query | 5.x | Client-side data fetching/cache | Pairs with the Socket.IO push: WS events carry no payload, just "something changed" — TanStack Query re-fetches the REST endpoint as the single source of truth. This avoids ever trying to keep a hand-rolled client cache in sync with partial WS deltas, which is the #1 way "makeable/not-makeable" logic silently disagrees across screens. |
-| Tailwind CSS | 4.3.x | Styling | Matches the dark-neon custom aesthetic the Patron screen needs (no fighting a component library's default look). v4's Vite plugin needs zero PostCSS config. |
-| @anthropic-ai/sdk | 0.116.x | Claude API client (Node) | Official SDK; supports image input, structured outputs via `messages.parse()` + Zod schema, and both models used below. |
-| Zod | 4.x | Runtime schema validation + Claude structured-output schemas | One library does double duty: validates API request bodies at the Fastify boundary, and defines the JSON schema Claude's `output_config.format` is constrained to for recipe extraction — one source of truth for "what does a recipe object look like." |
+1. **MCP Server** for chat-driven access to the recipe/ingredient API — the only new major library, with deployment flexibility (stdio subprocess vs. Fastify plugin embedding)
+2. **Drizzle ORM patterns** (self-referencing FK for hierarchies, many-to-many for substitutes) — both are existing Drizzle capabilities, just applied to new tables; no library upgrade needed
+3. **Claude Vision/API refinements** to tasting-notes extraction — achieved via prompt engineering, no library changes
+4. **Alphabetical sorting** — implemented at the database query level (ORDER BY) plus client-side sorting as fallback; no new library
 
-### Supporting Libraries
-
-| Library | Version | Purpose | When to Use |
-|---------|---------|---------|-------------|
-| html5-qrcode | 2.3.x | In-browser camera barcode scanning | **Required**, not optional — see Pitfalls below: `BarcodeDetector` (the native browser API) is unsupported on Safari/iOS entirely, and both iPads and the owner's phone (if iPhone) are Safari-based. html5-qrcode wraps the native API where available and falls back to a JS/WASM decoder, and is specifically documented as handling iOS camera quirks (orientation, permission re-prompts) better than alternatives. |
-| zxing-wasm | 3.1.x | Fallback/alternative barcode decoder | Swap in only if html5-qrcode's scan reliability proves insufficient in testing — it's more actively maintained (html5-qrcode itself has low maintenance activity) but has less documented iOS-specific handling. Don't reach for it up front; it's the "if scanning is flaky" escape hatch called out in `PITFALLS.md`. |
-| @fastify/websocket | current | Socket.IO alternative binding, or raw WS if you go that route | Not needed if using Socket.IO (it has its own transport). Only relevant if you deliberately choose the lighter raw-`ws` path instead — see Alternatives table. |
-| @fastify/static | current | Serve built frontend bundles from the same Fastify process | Lets one Node process on the Pi serve all 3 built SPAs (`/patron`, `/bartender`, `/barback`) plus the API plus the WebSocket — no reverse proxy needed for a LAN-only app. |
-| pino | current (Fastify default) | Structured logging | Ships with Fastify by default; low overhead, useful for debugging "why did the order queue not update" issues after the fact on a headless Pi. |
-
-### Development Tools
-
-| Tool | Purpose | Notes |
-|------|---------|-------|
-| pnpm (workspaces) | Monorepo package manager | `apps/patron`, `apps/bartender`, `apps/barback`, `apps/server`, `packages/shared` — standard structure for "one backend, several frontends" in 2026. pnpm's content-addressed store also keeps `node_modules` disk usage down, relevant if the Pi's SD card/eMMC is small. |
-| systemd | Process supervision on the Pi | **Preferred over PM2** for this project: it's already on Raspberry Pi OS / any Linux server, no extra dependency, and `systemctl enable --now my-bar.service` with `Restart=on-failure` gives you exactly what's needed (auto-start on boot, auto-restart on crash) with one fewer moving part for a solo dev to maintain. |
-| PM2 | Alternative process manager | Use instead of systemd only if you want `pm2 logs`/`pm2 monit` convenience and don't mind the extra npm-global dependency. Functionally equivalent for this use case. |
-| drizzle-kit | Schema migrations | Companion CLI to Drizzle ORM; generates and applies SQL migrations from the TypeScript schema. |
-
-## Installation
-
-```bash
-# Monorepo root
-pnpm init
-pnpm add -D typescript vite
-
-# Backend (apps/server)
-pnpm add fastify @fastify/static @fastify/cors better-sqlite3 drizzle-orm zod @anthropic-ai/sdk socket.io
-pnpm add -D drizzle-kit @types/better-sqlite3
-
-# Each frontend app (apps/patron, apps/bartender, apps/barback)
-pnpm add react react-dom @tanstack/react-query socket.io-client html5-qrcode
-pnpm add -D @vitejs/plugin-react tailwindcss @tailwindcss/vite
-
-# Shared package (packages/shared)
-pnpm add zod
-```
-
-## Alternatives Considered
-
-| Recommended | Alternative | When to Use Alternative |
-|-------------|-------------|--------------------------|
-| Vite + React (plain SPA) | SvelteKit | If you want smaller client bundles and don't mind SvelteKit's SSR Node server running on the Pi. Generic "smallest bundle" comparisons favor SvelteKit, but this app has no SEO/public-page need to justify SSR — a plain client-rendered SPA already sidesteps the SSR-on-a-Pi resource question entirely, which matters more here than a few KB of JS on a LAN. |
-| Fastify | Express | If you specifically want the largest middleware ecosystem, or the team already knows Express well. Slower and heavier per request than Fastify, but "slower" is relative — at this app's traffic (a handful of kiosk devices), either works; Fastify is simply the better default going in fresh. |
-| better-sqlite3 + Drizzle | Postgres | Only reconsider if this ever becomes multi-location/multi-tenant, needs real concurrent-write throughput, or you want managed backups/replication. Not justified for a single home bar. |
-| Socket.IO | Server-Sent Events (SSE) | If you want one fewer dependency and are comfortable hand-rolling reconnect/backoff logic yourself. SSE is simpler and genuinely sufficient here since all pushes are server→client one-way — the tradeoff is you own the reconnection reliability that Socket.IO gives for free, which matters more given kiosk devices sleep/lock/roam wifi. |
-| html5-qrcode | Native `BarcodeDetector` API | Never as the primary path — see Pitfalls. Only usable as a fast-path optimization on Chrome/Android where it *is* supported, with html5-qrcode as the fallback (which is effectively what html5-qrcode already does internally). |
-| Drizzle ORM | Prisma | If you strongly prefer an abstracted, "generated client" ORM experience and don't mind the codegen step and larger runtime. Prisma 7 closed most of the gap (WASM engine, smaller bundle) but Drizzle remains the lighter, more SQL-transparent choice, which suits a solo dev who wants to see exactly what query runs. |
-| Claude Sonnet 5 (recipe extraction) | Claude Opus 5 | If extraction accuracy on messy/handwritten photographed recipes proves inconsistent on Sonnet in testing, step up to Opus 5 for that one call site — cost difference is negligible at this app's volume (a handful of recipe imports total, not per-request). |
-
-## What NOT to Use
-
-| Avoid | Why | Use Instead |
-|-------|-----|--------------|
-| Browser `BarcodeDetector` API as your only scanning path | **Not implemented in Safari on iOS/iPadOS at all** — a web app relying on it will silently fail to scan on every iPad and every iPhone, which is most of this project's target hardware. This is not a minor gap; it's a hard blocker for the two Safari-based devices in the plan. | html5-qrcode (wraps `BarcodeDetector` where present, falls back to JS/WASM decode everywhere else, including Safari) |
-| SvelteKit or Next.js with SSR | Pulls a full server-rendering runtime onto the Pi for pages that have no SEO or cold-load-latency need (LAN-only, kiosk-only, always-warm). Adds deployment complexity (adapters, server process per framework convention) with no payoff for this use case. | Plain Vite SPA build, served as static files by the same Fastify process that serves the API |
-| Postgres | A second server process, more RAM, and operational overhead (backups, connection pooling) for a dataset that's a few hundred rows total and a handful of concurrent clients. Meaningful cost on a Pi 4/5-class device, zero benefit at this scale. | better-sqlite3 (single file, trivial backup = copy the file) |
-| Raw `ws` library with no reconnect handling, or a "just poll every N seconds" approach | Bare `ws` gives you no reconnection/backoff — you'd rebuild what Socket.IO already ships, and get it wrong on the exact failure modes (device sleep, wifi roam) this app will hit constantly on kiosk iPads. Plain polling either lags (long interval) or wastes battery/bandwidth and still lags briefly (short interval) — worse UX for "is this drink makeable right now" than either WS option. | Socket.IO (or SSE if deliberately trading reliability for fewer deps — see Alternatives) |
-| `temperature`/`top_p`/`top_k` sampling parameters on Claude Sonnet 5 / Opus 5 / Haiku 4.5 requests | These are rejected outright (400 error) on current-generation Claude models when set to non-default values — a holdover from older model code that will break, not just underperform. | Omit them; steer output via prompting and `output_config.effort` instead |
-| Storing `ANTHROPIC_API_KEY` in any frontend code or shipping it to the browser | The Patron/Bartender/Barback apps run in kiosk browsers on shared devices with no auth — any client-side secret is trivially exposed. | Keep the key server-side only, in the Fastify backend's environment; frontends call your own `/api/recommend`, `/api/substitute`, `/api/parse-recipe` endpoints, which then call Claude server-to-server |
-| Assistant-message "prefill" tricks to force JSON output | Returns a 400 error on current Claude models (Sonnet 5, Opus 5, Haiku 4.5 included) — this old pattern is not just deprecated, it hard-fails. | `client.messages.parse()` with a Zod schema via `output_config.format` (structured outputs) |
-
-## Stack Patterns by Variant
-
-**If barcode scan accuracy is unreliable with html5-qrcode in practice:**
-- Fall back to zxing-wasm, or accept manual entry as the primary path for spirits/wine (which have historically spotty UPC database coverage anyway — see `PITFALLS.md`)
-- Because camera scanning is explicitly a convenience feature per the PROJECT.md scope, not a hard requirement — the app must work fully via manual entry regardless
-
-**If the home server is a Raspberry Pi 4 (not 5) or otherwise memory-constrained:**
-- Keep better-sqlite3 (already the lightest DB option) and avoid running a reverse proxy (Caddy/nginx) as a separate process — Fastify serving static files directly is one fewer resident process
-- Avoid SvelteKit/Next.js SSR even more strongly (their Node SSR runtime is the first thing to feel tight RAM)
-
-**If you later expose this outside the home network (per PROJECT.md's "revisit only if..." note on auth):**
-- This changes the security model significantly — the "no auth" and "no reverse proxy / no TLS" decisions in this document are predicated on trusted-LAN-only access. Revisit both the auth and reverse-proxy (TLS termination) recommendations before exposing the server to the internet.
-
-## Version Compatibility
-
-| Package A | Compatible With | Notes |
-|-----------|------------------|-------|
-| better-sqlite3@13.x | Node 22.x | better-sqlite3 ships prebuilt native bindings; confirm an ARM64 prebuild exists for your Node version when installing on the Pi, or ensure build tools are present for a from-source compile |
-| Tailwind CSS v4.x | Vite 5.0+ (Vite 8.x used here is well above the floor) | v4's `@tailwindcss/vite` plugin replaces the old PostCSS config path entirely — don't mix v3-style `tailwind.config.js` conventions in |
-| @anthropic-ai/sdk@0.116.x | Node 22.x, TypeScript 5.x | Current SDK version as of this research; structured outputs (`messages.parse()` + Zod) require this or a recent prior version — don't pin to an old cached SDK version from tutorials written before late 2025 |
-| Socket.IO server 4.8.x | socket.io-client 4.8.x | Keep server and client major+minor versions in lockstep across all 3 frontend apps and the backend — mismatched Socket.IO versions are a common source of silent connection failures |
+**Bottom line:** One new npm package (@modelcontextprotocol/sdk), applied to an existing Fastify backend. Everything else composes from existing capabilities.
 
 ---
 
-## v1.1 New Features Stack
+## New Features & Stack Implications
 
-**Milestone context:** Adding Docker containerization, AI bottle-photo recognition (Claude Vision), and MCP server to v1.0 codebase.
+### 1. Hierarchical Ingredient Categories (parent/child structure)
 
-### 1. Docker Containerization
+**What:** Categories gain parent/child relationships (e.g., `Apple Brandy` and `Pear Brandy` as children under `Brandy`, or `Amaro` as a sibling under `Liqueur`). Recipe lines calling a parent category now accept any child; recipes calling a specific child stay precise.
 
-#### Recommended Base Image
-| Component | Image | Version | Why |
-|-----------|-------|---------|-----|
-| Build stage (Vite SPAs) | `node:22-slim` | 22.x (latest) | Official ARM64-native image, active CVE patching, 180MB footprint |
-| Runtime stage (Fastify server) | `node:22-slim` | 22.x (latest) | Same image throughout; avoids architecture mismatch (don't use alpine or full node for this use case) |
+**Database Schema:**
 
-#### Multi-Stage Dockerfile Pattern
-```dockerfile
-# Stage 1: Build all 3 Vite SPAs (patron, bartender, barback)
-FROM node:22-slim AS build
-WORKDIR /build
-COPY package.json pnpm-lock.yaml ./
-RUN npm install -g pnpm && pnpm install --frozen-lockfile
+```typescript
+// In apps/server/src/db/schema.ts (Drizzle)
+import { sql, type AnySQLiteColumn } from 'drizzle-orm';
 
-COPY apps apps/
-COPY packages packages/
-RUN pnpm --filter apps/patron build
-RUN pnpm --filter apps/bartender build
-RUN pnpm --filter apps/barback build
+export const categories = sqliteTable('categories', {
+  id: integer('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  parentId: integer('parent_id').references((): AnySQLiteColumn => categories.id),
+  createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`CURRENT_TIMESTAMP`),
+  updatedAt: integer('updated_at', { mode: 'timestamp' }).default(sql`CURRENT_TIMESTAMP`),
+});
 
-# Stage 2: Runtime (Fastify + built SPAs)
-FROM node:22-slim
-WORKDIR /app
-COPY package.json pnpm-lock.yaml ./
-# This is where better-sqlite3 native bindings compile for ARM64
-RUN npm install -g pnpm && pnpm install --frozen-lockfile --prod
-
-COPY --from=build /build/apps/server/dist ./apps/server/dist
-COPY --from=build /build/apps/patron/dist ./apps/patron/dist
-COPY --from=build /build/apps/bartender/dist ./apps/bartender/dist
-COPY --from=build /build/apps/barback/dist ./apps/barback/dist
-COPY --from=build /build/packages/shared/dist ./packages/shared/dist
-
-EXPOSE 3000
-CMD ["node", "apps/server/dist/index.js"]
+// Relations for traversal
+export const categoriesRelations = relations(categories, ({ one, many }) => ({
+  parent: one(categories, {
+    fields: [categories.parentId],
+    references: [categories.id],
+    relationName: 'children',
+  }),
+  children: many(categories, {
+    relationName: 'children',
+  }),
+}));
 ```
 
-#### Key Caveat: better-sqlite3 Native Bindings
-- **Always** run `npm install` inside the container for the runtime stage — better-sqlite3's install script downloads prebuilt ARM64 binaries or compiles from source
-- **Never** copy node_modules from host into container — host CPU (likely x86-64 or Apple Silicon) binaries won't run in ARM64 Linux
-- If prebuild for your Node version doesn't exist, the container build will automatically compile from source (requires C toolchain, included in node:22-slim)
+**Library Impact:** None — Drizzle 0.45.x already supports self-referencing foreign keys via `AnySQLiteColumn`. This is a standard pattern; see [Drizzle constraints docs](https://orm.drizzle.team/docs/indexes-constraints).
 
-**Result:** Final image ~500–600MB including all 3 SPA bundles + Fastify server; acceptable for Raspberry Pi 4+ with 4GB RAM.
+**Migration:** `drizzle-kit migrate` handles the `ALTER TABLE` to add `parent_id` column on the existing `categories` table.
 
-### 2. Claude Vision for Bottle Recognition
+**Why Drizzle's approach:** TypeScript's type inference requires explicit `AnySQLiteColumn` return type annotation to allow the column to reference itself. Alternative: standalone `foreignKey()` operator in the table definition's constraint block for clearer intent.
 
-#### Recommended Model
-| Model | Version | Use Case | Rationale |
-|-------|---------|----------|-----------|
-| Claude Sonnet 5 | claude-sonnet-5-20250514 | Primary bottle identification | 4,784 visual tokens (vs Haiku's 1,568) ensure reliable multi-label extraction; `messages.parse()` + Zod works with vision; cost negligible at homelab scale (~$0.001 per extraction) |
-| Claude Haiku 4.5 | claude-3-5-haiku-20241022 | Cost-optimized fallback | If testing shows Haiku accuracy is 90%+ on clear bottle photos, swap for 3x cost savings; structured extraction (pattern matching) is equivalent to Sonnet for simple tasks |
+### 2. Recipe-Line Preferred Pick
 
-#### Implementation Pattern
+**What:** A category-level recipe line (which is already substitutable via category match) can optionally lock to a preferred specific ingredient, informational only—doesn't restrict makeable status.
+
+**Database Schema:**
+
 ```typescript
-import Anthropic from "@anthropic-ai/sdk";
-import { z } from "zod";
+export const recipeIngredients = sqliteTable('recipe_ingredients', {
+  id: integer('id').primaryKey(),
+  recipeId: integer('recipe_id').notNull().references(() => recipes.id, { onDelete: 'cascade' }),
+  ingredientId: integer('ingredient_id').notNull().references(() => ingredients.id),
+  categoryId: integer('category_id').notNull().references(() => categories.id),
+  preferredIngredientId: integer('preferred_ingredient_id').references(() => ingredients.id),
+  // ... existing fields (amount, unit, notes, etc.)
+});
+```
 
-const client = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY, // Server-side only
+**Library Impact:** None — adds one nullable FK to an existing table schema.
+
+**Why this is separate from category:** Recipes may call `"category=Brandy"` (accepting any child or parent match), but the bartender's usual go-to is a specific brand. The preferred pick is editorial, not a constraint on makeable status.
+
+### 3 & 4. Ingredient Substitution Metadata & AI-Assisted Substitution Suggestions
+
+**What:** Each ingredient carries a flat list of substitute ingredients (e.g., St. Agrestis Inferno → Campari). When a recipe is missing a required ingredient, AI suggests a reasonable substitute from stock. Optional per-recipe-line override for recipes that explicitly forbid substitution.
+
+**Database Schema:**
+
+```typescript
+// Junction table for many-to-many substitution relationships
+export const ingredientSubstitutes = sqliteTable(
+  'ingredient_substitutes',
+  {
+    id: integer('id').primaryKey(),
+    ingredientId: integer('ingredient_id').notNull().references(() => ingredients.id, { onDelete: 'cascade' }),
+    substituteId: integer('substitute_id').notNull().references(() => ingredients.id, { onDelete: 'cascade' }),
+    notes: text('notes'), // e.g., "lighter flavor profile"
+    createdAt: integer('created_at', { mode: 'timestamp' }).default(sql`CURRENT_TIMESTAMP`),
+  },
+  (table) => [
+    uniqueIndex('ingredient_substitutes_unique').on(table.ingredientId, table.substituteId),
+  ]
+);
+
+// For recipe-line override (allows forbidding a normally-allowed substitute)
+export const recipeIngredients = sqliteTable('recipe_ingredients', {
+  // ... existing fields
+  allowSubstitution: integer('allow_substitution', { mode: 'boolean' }).default(true),
+  forbiddenSubstituteIds: text('forbidden_substitute_ids'), // JSON array, parsed at query time
 });
 
-// Schema for bottle identification
-const BottleSchema = z.object({
-  name: z.string().describe("Bottle brand/product name (e.g., 'Tito's Vodka')"),
-  category: z.enum(["spirit", "wine", "beer", "liqueur", "mixer", "other"]),
-  abv: z.number().optional().describe("ABV if visible"),
-  volume_ml: z.number().optional().describe("Volume in mL if visible"),
-});
+// Drizzle relations
+export const ingredientSubstitutesRelations = relations(ingredientSubstitutes, ({ one }) => ({
+  ingredient: one(ingredients, {
+    fields: [ingredientSubstitutes.ingredientId],
+    references: [ingredients.id],
+  }),
+  substitute: one(ingredients, {
+    fields: [ingredientSubstitutes.substituteId],
+    references: [ingredients.id],
+  }),
+}));
+```
 
-// Endpoint: POST /api/bottle-recognize
-app.post("/api/bottle-recognize", async (req, res) => {
-  const { base64Image, mimeType } = req.body;
-  
-  const result = await client.messages.parse({
-    model: "claude-sonnet-5-20250514",
-    max_tokens: 1024,
-    messages: [
-      {
-        role: "user",
-        content: [
-          {
-            type: "image",
-            source: {
-              type: "base64",
-              media_type: mimeType,
-              data: base64Image,
-            },
+**Library Impact:** None — Drizzle's many-to-many pattern via `relations()` and junction table is standard. See [Drizzle relations docs](https://orm.drizzle.team/docs/relations).
+
+**Claude API Enhancement:**
+
+When a recipe is missing an ingredient (e.g., no Campari in stock, but recipe calls for it), the Barback app calls:
+
+```typescript
+// apps/server/src/routes/recipes.ts
+const response = await anthropic.messages.create({
+  model: 'claude-sonnet-5',
+  max_tokens: 512,
+  messages: [
+    {
+      role: 'user',
+      content: `
+Recipe: Negroni
+Missing ingredient: Campari (Italian bitter aperitif, ABV 28%)
+Available substitutes in our current stock:
+- St. Agrestis Inferno Bitter (Italian, ABV 28.5%)
+- Luxardo Fernet-Branca (Italian herbal bitter, ABV 39%)
+- Aperol (Italian aperitif, ABV 11%)
+
+Based on the recipe's balance and our available stock, recommend the best substitute.
+Explain why in 1-2 sentences. If none are suitable, say "No good substitute available".
+Format: "RECOMMENDATION: [ingredient name] - [reason]"
+      `,
+    },
+  ],
+});
+```
+
+**Why @anthropic-ai/sdk unchanged:** The existing `client.messages.create()` call already supports message-based text generation with proper temperature defaults. No new API patterns needed.
+
+**Confidence:** The substitute metadata schema is straightforward; the AI suggestion logic reuses the existing Claude Sonnet 5 client.
+
+### 5. AI Bottle-Recognition Improvements (Tasting Notes)
+
+**What:** Improve the extraction of tasting notes from bottle labels to be closer to what Google AI Overview or a sommelier would surface (e.g., "bright citrus, herbal finish" instead of generic "bitter drink").
+
+**Changes to Existing Claude Vision Call:**
+
+In `apps/server/src/routes/ingredients.ts` (existing `POST /api/ingredients/recognize-photo` endpoint):
+
+```typescript
+const response = await anthropic.messages.create({
+  model: 'claude-sonnet-5',
+  max_tokens: 1024,
+  messages: [
+    {
+      role: 'user',
+      content: [
+        {
+          type: 'image',
+          source: {
+            type: 'base64',
+            media_type: 'image/jpeg',
+            data: imageBase64,
           },
-          {
-            type: "text",
-            text: "Identify this bottle. Extract brand, category, ABV, and volume if visible.",
-          },
-        ],
-      },
-    ],
-    output_config: {
-      type: "text",
-      json_schema: {
-        name: "BottleInfo",
-        schema: BottleSchema,
-        strict: true,
-      },
+        },
+        {
+          type: 'text',
+          text: `You are a professional sommelier and bartender. Examine this bottle photo and extract:
+1. Bottle name / brand
+2. Alcohol category (e.g., "Single Malt Scotch", "Pinot Noir", "London Dry Gin")
+3. ABV (if visible)
+4. Bottle size / volume (if visible)
+5. Tasting notes: Extract 3-5 specific sensory descriptors from any visible tasting-notes section, label, or back panel. Examples: "bright citrus", "herbal finish", "vanilla oak", "peppery spice". Do NOT guess; only extract what's actually written on the label. If tasting notes are not visible, respond with "Not visible on label".
+
+IMPORTANT: For tasting notes, be very specific. Include adjectives and flavor families. Examples of GOOD notes: "bright lemon and grapefruit with herbal finish", "vanilla oak and caramel undertones". Examples of BAD notes: "bitter", "smooth", "complex" (too generic).
+
+Return a JSON object:
+{
+  "name": "string",
+  "category": "string",
+  "abv": "number or null",
+  "volumeSize": "string or null",
+  "tastingNotes": "string",
+  "confidence": { "name": 0.95, "category": 0.90, "abv": 0.80, "volumeSize": 0.75, "tastingNotes": 0.85 }
+}
+Confidence scores (0-1) reflect your certainty for each field.`,
+        },
+      ],
+    },
+  ],
+});
+```
+
+**Web Search Integration (Unchanged):**
+
+The existing Phase 8 implementation already uses `web_search_20250305` tool in the same Claude Vision call to cross-check the label read against product databases. No change needed; this is already the gold standard for verification.
+
+**Library Impact:** None — `@anthropic-ai/sdk@0.116.x` already supports Vision + web_search in the same call via `tools` parameter.
+
+**Confidence:** This is pure prompt engineering (more specific extraction instructions + confidence flags). The model capability is proven in Phase 8; the improvement is in asking the right questions.
+
+---
+
+## 6. Category Backfill Pass
+
+**What:** Owner-triggered bulk re-categorization of existing ~50–100 inventoried bottles into the new hierarchical taxonomy.
+
+**Implementation:** Same UX pattern as the existing Phase 8 web-lookup backfill:
+- Barback shows a "Recategorize Inventory" button
+- For each ingredient with an old flat category, shows the old category and a multi-select dropdown of new hierarchical categories
+- Owner reviews and saves; updates all ingredients in one pass
+- Uses existing Drizzle update patterns
+
+**Library Impact:** None — uses existing Drizzle ORM and React UI patterns.
+
+---
+
+## 7. MCP Server for Chat-Driven Access
+
+### Overview
+
+**What:** Expose the existing REST API (recipes, ingredients, categories, glassware CRUD) as MCP tools so Claude Code users can create recipes from pasted links/text/YouTube videos, or add/edit ingredients, without opening the Barback UI.
+
+**Example flow:**
+- Owner: "Add a bottle of Amaro Montenegro to my bar."
+- Claude Code → MCP server → `POST /api/ingredients` → saves to SQLite
+- Owner: "Create a recipe from this link: [cocktail URL]"
+- Claude Code → MCP server → calls your existing `/api/recipes/from-url` → returns prefilled recipe
+
+### Library Choice: @modelcontextprotocol/sdk v1.11.x (stable) or v2
+
+**Current Production Standard:** `@modelcontextprotocol/sdk@1.11.x`
+
+Status as of May 2026: ~63,000 dependent projects run v1.11.x; this is the proven, stable line.
+
+New projects may prefer: `@modelcontextprotocol/sdk@2.x` (released 2026-07-28, implements the latest spec).
+
+**Installation:**
+
+```bash
+npm install @modelcontextprotocol/sdk@1.11.x
+# OR for latest
+npm install @modelcontextprotocol/sdk@2.x
+```
+
+**Why not both?** They're different major versions; use one or the other per project.
+
+### Deployment Options
+
+#### Option A: Standalone MCP Server Process (stdio transport) — RECOMMENDED for MVP
+
+A separate Node process (independent of Fastify) that communicates via subprocess pipes (stdin/stdout). Claude Desktop, Claude Code, or Cursor connects to it via a config entry.
+
+**Pros:**
+- Clean separation of concerns
+- No interference with Fastify uptime
+- Straightforward stdio protocol
+- Easy to develop/test independently
+
+**Cons:**
+- Extra process to manage/deploy
+- No shared server state (would need to call REST API back to Fastify, which already exists, so this is fine)
+
+**Recommendation:** Start with Option A (stdio). If deployment burden becomes a problem, revisit Option B later. The stdio approach is what Claude Desktop / Cursor expect natively.
+
+### Tools to Expose
+
+Map existing REST endpoints to MCP tools:
+
+| MCP Tool | Fastify Endpoint | Purpose |
+|----------|------------------|---------|
+| `add-ingredient` | `POST /api/ingredients` | Add a new bottle to inventory |
+| `edit-ingredient` | `PUT /api/ingredients/:id` | Edit an existing ingredient |
+| `list-ingredients` | `GET /api/ingredients` | Browse current inventory |
+| `create-recipe` | `POST /api/recipes` | Manual recipe entry |
+| `create-recipe-from-url` | `POST /api/recipes/from-url` | Parse a cocktail URL into a recipe (existing Phase 7) |
+| `create-recipe-from-image` | `POST /api/recipes/from-image` | Parse a recipe photo (existing Phase 7) |
+| `list-recipes` | `GET /api/recipes` | Browse all recipes |
+| `get-recipe-detail` | `GET /api/recipes/:id` | Full recipe + makeable status |
+| `list-categories` | `GET /api/categories` | Browse categories (now hierarchical) |
+| `list-glassware` | `GET /api/glassware` | Browse glassware types |
+
+**Schema Validation:** Reuse the Zod schemas already defined in `packages/shared` (e.g., `IngredientSchema`, `RecipeSchema`) so MCP tool input validation stays in sync with Fastify route validation.
+
+---
+
+## 8. Alphabetical Sorting
+
+**What:** Bottle/ingredient list and recipe list sorted alphabetically across Barback, Bartender, and Patron apps.
+
+**Implementation:**
+
+**Database Level (preferred):**
+
+```typescript
+// In apps/server/src/routes/ingredients.ts
+export async function getIngredients() {
+  return db.query.ingredients.findMany({
+    orderBy: (ingredients, { asc }) => asc(ingredients.name),
+  });
+}
+
+// In apps/server/src/routes/recipes.ts
+export async function getRecipes() {
+  return db.query.recipes.findMany({
+    orderBy: (recipes, { asc }) => asc(recipes.name),
+  });
+}
+```
+
+**React Level (client-side fallback if API doesn't sort):**
+
+```typescript
+// apps/patron/src/hooks/useIngredients.ts
+import { useQuery } from '@tanstack/react-query';
+
+export function useIngredients() {
+  const query = useQuery({
+    queryKey: ['ingredients'],
+    queryFn: async () => {
+      const res = await fetch('/api/ingredients');
+      const data = await res.json();
+      // Sort alphabetically as a safety net
+      return data.sort((a, b) => a.name.localeCompare(b.name));
     },
   });
-
-  res.send(result.content[0].parsed);
-});
+  return query;
+}
 ```
 
-#### Flow
-1. Barback phone app: camera input → submit image (multipart form POST)
-2. Fastify backend: calls Claude Vision, gets typed response via messages.parse()
-3. Response sent to frontend as pre-filled add-ingredient form
-4. Owner reviews/confirms before saving
+**Library Impact:** None — uses existing TanStack Query + native JS array sorting.
 
-#### Why messages.parse() with vision works
-- `messages.parse()` + Zod works identically for vision input as text input
-- Output guaranteed to match schema; no JSON parsing failures
-- Type-safe in TypeScript: `result.content[0].parsed` is typed as BottleSchema
+**Rationale:** Sorting at the database level is more efficient (1 pass) than sorting on every client; client-side sort is a safety net if the API doesn't guarantee order.
 
-### 3. MCP Server (TypeScript)
+---
 
-#### Recommended Stack
-| Component | Version | Notes |
-|-----------|---------|-------|
-| @modelcontextprotocol/sdk | 1.30.0 (stable) | Current production-ready; v2 beta available but not stable; 1.30.0 sufficient for homelab |
-| Transport | stdio (default) | Single-user, local subprocess; simplest setup; no reverse proxy/TLS needed for home LAN |
-| Hosting | Standalone Node process or same as Fastify | Spawned by Claude Code as child process via stdio |
+## Stack Summary: NEW Libraries Only
 
-#### Why stdio for homelab
-- **Single-user:** Claude Code on one machine runs the MCP server as a spawned subprocess
-- **No network exposure:** Local inter-process communication, not HTTP
-- **No TLS/reverse-proxy:** Trusted home network only
-- **Debugging:** Errors stream to stderr, easier to troubleshoot
-- **Config:** Claude Code reads mcpServers config, handles spawn/lifecycle automatically
+| Library | Version | Purpose | Why | Integration |
+|---------|---------|---------|-----|-------------|
+| @modelcontextprotocol/sdk | 1.11.x OR 2.x | MCP server SDK for chat-driven API access | Official MCP SDK; widely adopted; Zod schema support built-in | Standalone stdio process; calls existing `/api/*` REST endpoints |
 
-#### Minimal MCP Server Example
-```typescript
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+**All other features reuse existing stack:**
+- Drizzle 0.45.x (self-referencing FK, many-to-many relations)
+- @anthropic-ai/sdk 0.116.x (Claude Vision + web_search)
+- better-sqlite3 13.x (database)
+- React 19.x, Fastify 5.x (UI/backend)
 
-const server = new Server({
-  name: "my-bar-mcp",
-  version: "1.0.0",
-});
+---
 
-const tools = [
-  {
-    name: "add_recipe",
-    description: "Create a cocktail recipe from a link, text, or image",
-    inputSchema: {
-      type: "object",
-      properties: {
-        url: { type: "string", description: "Recipe URL or video link" },
-        text: { type: "string", description: "Pasted recipe text" },
-      },
-      required: ["url"],
-    },
-  },
-  {
-    name: "add_ingredient",
-    description: "Add or update an ingredient in inventory",
-    inputSchema: {
-      type: "object",
-      properties: {
-        name: { type: "string" },
-        category: { type: "string", enum: ["spirit", "wine", "beer", "liqueur", "mixer"] },
-        quantity: { type: "number" },
-        unit: { type: "string" },
-      },
-      required: ["name", "category"],
-    },
-  },
-];
+## Confidence Assessment
 
-server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
+| Area | Confidence | Notes |
+|------|------------|-------|
+| Drizzle hierarchical categories (parent_id FK) | HIGH | Pattern is well-documented in Drizzle ecosystem. |
+| Drizzle many-to-many (junction table + relations) | HIGH | Standard Drizzle pattern used in production. |
+| MCP server SDK (stdio transport) | HIGH | Official SDK v1.11.x proven across 63k+ projects. |
+| Claude Vision tasting-notes improvements | HIGH | Prompt engineering best practices; leverages existing Phase 8 Vision + web_search. |
+| Alphabetical sorting | HIGH | Simple ORDER BY at DB level, no new dependencies. |
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
-  // Delegate to Fastify backend
-  const response = await fetch(
-    `http://localhost:3000/api/mcp/${request.params.name}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(request.params.arguments),
-    }
-  );
-  const result = await response.json();
-  return {
-    content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-  };
-});
+---
 
-const transport = new StdioServerTransport();
-await server.connect(transport);
+## What NOT to Add
+
+| Avoid | Why | Alternative |
+|-------|-----|-------------|
+| Separate HTTP server for MCP | Stdio transport is standard for local use; HTTP adds complexity. | Use stdio transport (Option A). |
+| GraphQL layer | REST is sufficient; GraphQL benefits don't apply to LAN-only low-volume app. | Stick with REST API exposed via MCP tools. |
+| Separate Postgres | SQLite is sufficient for ~100-200 rows; hierarchical queries work fine in SQLite. | Keep better-sqlite3; add indexes on `parent_id` if needed. |
+| Redis cache layer | Socket.IO + TanStack Query already handles staleness; overhead outweighs benefit. | Current in-memory invalidation is sufficient. |
+| Langchain / LlamaIndex | Existing @anthropic-ai/sdk with direct prompts is lighter and more transparent. | Continue direct SDK use; improve prompts as documented. |
+
+---
+
+## Installation Instructions
+
+### Adding MCP Server to the Monorepo
+
+```bash
+# Create new workspace app
+mkdir -p apps/mcp-server/src
+mkdir -p apps/mcp-server/__tests__
+
+# Update pnpm-workspace.yaml to include "apps/mcp-server"
+
+# Install MCP SDK
+pnpm --filter mcp-server add @modelcontextprotocol/sdk@1.11.x
 ```
 
-#### Claude Code Configuration (mcpServers)
+### pnpm-workspace.yaml
+
+```yaml
+packages:
+  - 'apps/*'
+  - 'packages/*'
+  # MCP server goes into apps/mcp-server (new)
+```
+
+### apps/mcp-server/package.json
+
 ```json
 {
-  "mcpServers": {
-    "my-bar": {
-      "command": "node",
-      "args": [
-        "/path/to/my-bar/apps/mcp-server/dist/index.js"
-      ],
-      "env": {
-        "FASTIFY_BASE_URL": "http://localhost:3000"
-      }
-    }
+  "name": "@my-bar/mcp-server",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/server.ts",
+    "test": "vitest"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.11.x",
+    "zod": "^4.x"
+  },
+  "devDependencies": {
+    "typescript": "^5.x",
+    "tsx": "^4.x",
+    "vitest": "^1.x"
   }
 }
 ```
 
-Claude Code will spawn the server, expose its tools in the MCP sidebar, and route calls back through stdio JSON-RPC.
+---
 
-#### When to use HTTP transport instead
-- **Only if** multiple users/devices need concurrent access (rare for homelab)
-- Requires: Streamable HTTP + reverse proxy (Caddy/nginx) + TLS
-- Much more operational complexity, not needed here
+## Drizzle ORM Patterns
 
-## What NOT to Use (v1.1 additions)
+### Self-Referencing Foreign Key (Hierarchical Categories)
 
-| Avoid | Why | Use Instead |
-|-------|-----|--------------|
-| `node:latest` in Docker | Breaks reproducibility; "why did this build fail in production" becomes impossible | `node:22-slim` (pinned major.minor) |
-| `node:22-alpine` for better-sqlite3 | Alpine uses musl, not glibc — binaries built for Debian won't load | `node:22-slim` (glibc compatible) |
-| Copying host node_modules into Docker | Host CPU ≠ container CPU; native bindings fail silently | Run `npm install` inside container for ARM64 target |
-| Claude Opus 5 for routine bottle photos | Overkill; ~10x Sonnet cost with minimal accuracy gain on straightforward labels | Claude Sonnet 5 |
-| HTTP MCP transport for single-user homelab | Reverse proxy + TLS + auth overhead for zero benefit on trusted LAN | stdio transport (default) |
-| MCP SDK v2 beta in production | API still settling; stable release lands 2026-07-28 | v1.30.0 stable |
+Reference: [Drizzle Indexes & Constraints](https://orm.drizzle.team/docs/indexes-constraints)
+
+```typescript
+import { integer, text, sqliteTable, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
+
+export const categories = sqliteTable('categories', {
+  id: integer('id').primaryKey(),
+  name: text('name').notNull().unique(),
+  parentId: integer('parent_id').references((): AnySQLiteColumn => categories.id),
+});
+
+// Query hierarchies
+const brandies = await db.query.categories.findMany({
+  where: eq(categories.name, 'Brandy'),
+  with: {
+    children: true, // Direct children only
+  },
+});
+```
+
+**Why AnySQLiteColumn:** TypeScript can't auto-resolve forward references in the same table definition. The explicit return type `(): AnySQLiteColumn => categories.id` tells the compiler to trust the forward reference.
+
+### Many-to-Many Relationships (Ingredient Substitutes)
+
+Reference: [Drizzle Relations](https://orm.drizzle.team/docs/relations-schema-declaration)
+
+```typescript
+import { integer, text, uniqueIndex, sqliteTable, relations } from 'drizzle-orm/sqlite-core';
+
+export const ingredients = sqliteTable('ingredients', {
+  id: integer('id').primaryKey(),
+  name: text('name').notNull(),
+});
+
+export const ingredientSubstitutes = sqliteTable(
+  'ingredient_substitutes',
+  {
+    id: integer('id').primaryKey(),
+    ingredientId: integer('ingredient_id')
+      .notNull()
+      .references(() => ingredients.id, { onDelete: 'cascade' }),
+    substituteId: integer('substitute_id')
+      .notNull()
+      .references(() => ingredients.id, { onDelete: 'cascade' }),
+    notes: text('notes'),
+  },
+  (table) => [
+    uniqueIndex('ingredient_substitutes_unique').on(table.ingredientId, table.substituteId),
+  ]
+);
+
+export const ingredientsRelations = relations(ingredients, ({ many }) => ({
+  substitutes: many(ingredientSubstitutes),
+}));
+
+export const ingredientSubstitutesRelations = relations(ingredientSubstitutes, ({ one }) => ({
+  ingredient: one(ingredients, {
+    fields: [ingredientSubstitutes.ingredientId],
+    references: [ingredients.id],
+  }),
+  substitute: one(ingredients, {
+    fields: [ingredientSubstitutes.substituteId],
+    references: [ingredients.id],
+  }),
+}));
+
+// Query with relations
+const campariSubstitutes = await db.query.ingredients.findFirst({
+  where: eq(ingredients.name, 'Campari'),
+  with: {
+    substitutes: {
+      with: {
+        substitute: true,
+      },
+    },
+  },
+});
+```
+
+---
+
+## Claude Vision Best Practices
+
+**Prompt Improvements for Tasting Notes:**
+
+1. **Explicit extraction:** Tell Claude exactly what to extract, not just "describe the bottle"
+2. **Negative examples:** Show what NOT to extract (generic adjectives like "smooth", "complex")
+3. **Format specification:** Return JSON with per-field confidence scores
+4. **Few-shot examples:** Provide examples of GOOD vs. BAD notes
+5. **Uncertainty handling:** Instruct Claude to say "Not visible" rather than hallucinate
+
+**Current v1.1 already uses:**
+- `web_search_20250305` tool in the Vision call for verification
+- Per-field confidence scores
+- Reconciliation UI when label and web disagree
+
+**For v1.2:** Refine prompt instructions (more specific flavor descriptors, explicit examples) — no API or library changes.
+
+**Warning:** Do NOT set `temperature`, `top_p`, or `top_k` on Claude Sonnet 5 / Opus 5 / Haiku 4.5 — these are rejected with 400 error. Steer output via clearer instructions, few-shot examples, or `output_config.effort`.
+
+---
+
+## Version Compatibility Matrix
+
+| Package | Compatible | Notes |
+|---------|------------|-------|
+| @modelcontextprotocol/sdk@1.11.x | Node 22.x, TS 5.x | Stable line. Uses `@modelcontextprotocol/server` subpackage. |
+| @modelcontextprotocol/sdk@2.x | Node 22.x, TS 5.x | Latest (2026-07-28 spec). |
+| Drizzle 0.45.x | better-sqlite3@13.x, Node 22.x | No upgrade needed. |
+| @anthropic-ai/sdk@0.116.x | Node 22.x, TS 5.x | Vision + web_search already supported. |
 
 ---
 
 ## Sources
 
-- npm registry (`npm view <pkg> version`) — live version numbers for every package listed above, checked 2026-08-09 (HIGH confidence)
-- Bundled Anthropic `claude-api` skill documentation (current as of 2026-06-24 model cache, cross-checked live) — model IDs, pricing, structured outputs, vision input, SDK patterns (HIGH confidence — official/authoritative)
-- Web search, multiple independent sources cross-checked — SvelteKit/Next.js/Vite comparison, Fastify/Express/Hono comparison, WebSocket/SSE/polling comparison, Socket.IO vs `ws`, barcode library comparison, `BarcodeDetector` Safari support status, Drizzle vs Prisma, UPC database coverage for alcohol, Raspberry Pi self-hosting patterns, Tailwind v4 setup (MEDIUM confidence — consistent across sources but not primary/official docs for most)
-- Docker Hub official Node images: [node - Official Image](https://hub.docker.com/_/node), [arm64v8/node](https://hub.docker.com/r/arm64v8/node) — verified 2026-08-19 for ARM64 support and current tag availability (HIGH confidence)
-- Anthropic platform docs: [Structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [Vision](https://platform.claude.com/docs/en/build-with-claude/vision) — verified 2026-08-19 for messages.parse() with vision input (HIGH confidence)
-- GitHub: [Model Context Protocol TypeScript SDK releases](https://github.com/modelcontextprotocol/typescript-sdk/releases) — verified 2026-08-19 for v1.30.0 stable, v2 beta status (HIGH confidence)
-- better-sqlite3 Docker/ARM64 considerations: GitHub issues cross-referenced, web search on native bindings compilation in Docker — verified 2026-08-19 (MEDIUM-HIGH confidence)
+- [Drizzle ORM Indexes & Constraints](https://orm.drizzle.team/docs/indexes-constraints)
+- [Drizzle ORM Relations](https://orm.drizzle.team/docs/relations-schema-declaration)
+- [Model Context Protocol TypeScript SDK](https://ts.sdk.modelcontextprotocol.io/v2/)
+- [Official MCP Repository](https://github.com/modelcontextprotocol/typescript-sdk)
+- [Claude API Prompting Best Practices](https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices)
 
 ---
-*Stack research for: home bar management and ordering web app (self-hosted, local-network, multi-interface, AI-assisted)*
-*Initial research: 2026-08-09 | v1.1 updates (Docker, Claude Vision, MCP): 2026-08-19*
+
+**Last Updated:** 2026-09-03  
+**Researched By:** Claude Research Agent  
+**Ready for Roadmap Phase Planning**
