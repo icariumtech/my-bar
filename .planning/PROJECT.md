@@ -8,17 +8,21 @@ My Bar is a home bar management and ordering system for a personal home bar, use
 
 The inventory must be the single source of truth: at any moment, the Patron and Bartender screens must correctly show which drinks are makeable right now, and which are missing ingredients — this is what makes the whole system trustworthy.
 
-## Current Milestone: v1.1 AI Vision & Deploy — SHIPPED 2026-08-31
+## Current Milestone: v1.2 Bar Intelligence
 
-**Goal:** Ship containerized deployment and replace UPC scanning with AI-verified photo-based bottle recognition, plus AI-assisted recipe creation.
+**Goal:** Give the inventory model enough structure (substitutes, preferred picks, a hierarchical category taxonomy) that AI-assisted substitution suggestions are actually trustworthy, tighten up the bottle-recognition AI that feeds that data, restore chat-driven access via an MCP server, and clean up rough UI edges.
 
-**Shipped features (Phases 5-8, 22/22 requirements complete):**
-- Docker Containerization — single-container deploy (multi-stage Dockerfile + compose.yml), live on production (Ubuntu VM on Proxmox via Dockge), GHCR CI/CD publish pipeline
-- AI Bottle Photo Recognition — photograph a bottle, Claude Vision identifies it and prefills the add-ingredient form, fully replacing UPC scanning
-- AI Bottle Web Lookup & Verification — Claude's native web-search tool cross-checks/enriches the label read in the same Vision call, fetches an official product photo, never silently overrides a label read (side-by-side reconciliation UI), plus an owner-triggered backfill pass over existing inventory
-- AI Recipe Creation — owner can create a recipe via URL paste, photo (camera or library), or manual entry, with per-field confidence flagging and graceful fallback on any failure mode
+**Target features:**
+- Ingredient substitution metadata — each ingredient can carry a flat list of substitutes (e.g. St. Agrestis Inferno Bitter, Cappelletti can stand in for Campari), with an optional per-recipe-line override for the rare case a specific recipe shouldn't accept the general substitute
+- Recipe-line preferred pick — a category-level recipe line (already substitutable) can carry an optional preferred-brand pointer, informational only, doesn't restrict makeable status
+- AI-assisted substitution suggestions — when a recipe is missing an ingredient, suggest a reasonable substitute from what's in stock, using the new substitute metadata
+- Hierarchical ingredient categories — categories gain parent/child structure (e.g. Apple Brandy / Pear Brandy under Brandy; Amaro / Aperitivo / Herbal Liqueur as distinct siblings) so a recipe calling for the parent category accepts any child, but a recipe calling for a specific child stays precise
+- AI bottle-recognition improvements — better tasting-notes extraction and AI-driven assignment into the new granular category taxonomy
+- Category backfill pass — owner-triggered re-categorization pass over existing inventory into the new taxonomy, same pattern as the Phase 8 web-lookup backfill
+- MCP server — standalone MCP server exposing the recipe/ingredient/category/glassware API to Claude Code (or any MCP client); create a recipe from a pasted link/text/YouTube video, or add/edit ingredients, without opening the Barback UI
+- Alphabetical sorting — bottle list and recipe list sorted alphabetically across Barback, Bartender, and Patron
 
-**Note:** The original v1.1 concept included a standalone MCP server (chat-driven recipe/inventory management). This was descoped during Phase 7 discussion in favor of in-app AI recipe creation (a more directly useful vertical slice) — see Roadmap Evolution log in STATE.md. MCP server remains a live idea in Requirements → Active for a future milestone.
+**Note:** AI-assisted patron recommendations remains deferred (not pulled into this milestone). The Barback edit-then-scan-photo bug (editing an ingredient, then adding a new one by photo, reopens edit mode on the previous ingredient) is being fixed separately as a quick task, outside this milestone's roadmap.
 
 ## Requirements
 
@@ -41,9 +45,15 @@ The inventory must be the single source of truth: at any moment, the Patron and 
 
 ### Active
 
-- [ ] AI-assisted patron recommendations: when a requested/desired drink can't be made, suggest a makeable alternative the patron would likely enjoy, using Claude API
-- [ ] AI-assisted substitution suggestions for the bartender/barback: when a recipe is missing an ingredient, suggest a reasonable substitution from what's in stock
-- [ ] MCP server exposing the recipe/ingredient/category/glassware API to Claude Code (or any MCP client), so the owner can send a recipe link, pasted recipe, or YouTube video and have a recipe created, or add/edit ingredients, without opening the Barback UI — descoped from v1.1 Phase 7 in favor of in-app recipe creation; still a live idea for a future milestone
+- [ ] AI-assisted patron recommendations: when a requested/desired drink can't be made, suggest a makeable alternative the patron would likely enjoy, using Claude API — deferred, not part of v1.2
+- [ ] Ingredient substitution metadata: each ingredient can carry a flat list of substitutes, with an optional per-recipe-line override
+- [ ] Recipe-line preferred pick: a category-level recipe line can carry an optional preferred-brand pointer, informational only
+- [ ] AI-assisted substitution suggestions for the bartender/barback: when a recipe is missing an ingredient, suggest a reasonable substitution from what's in stock, using the new substitute metadata
+- [ ] Hierarchical ingredient categories: parent/child category structure (e.g. Apple Brandy under Brandy) so a recipe calling for the parent accepts any child
+- [ ] AI bottle-recognition improvements: better tasting-notes extraction, AI-driven assignment into the new granular category taxonomy
+- [ ] Category backfill pass: owner-triggered re-categorization of existing inventory into the new taxonomy
+- [ ] MCP server exposing the recipe/ingredient/category/glassware API to Claude Code (or any MCP client), so the owner can send a recipe link, pasted recipe, or YouTube video and have a recipe created, or add/edit ingredients, without opening the Barback UI — descoped from v1.1 Phase 7 in favor of in-app recipe creation; pulled into v1.2
+- [ ] Alphabetical sorting: bottle list and recipe list sorted alphabetically across Barback, Bartender, and Patron
 
 ### Out of Scope
 
@@ -127,4 +137,4 @@ This document evolves at phase transitions and milestone boundaries.
 4. Update Context with current state
 
 ---
-*Last updated: 2026-08-31 after v1.1 milestone*
+*Last updated: 2026-09-03 after starting v1.2 milestone*

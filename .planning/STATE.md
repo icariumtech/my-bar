@@ -1,20 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.1
-milestone_name: AI Vision & Deploy
-status: Awaiting next milestone
-stopped_at: Milestone v1.1 complete, awaiting next milestone
-last_updated: "2026-08-31T14:39:11.389Z"
-last_activity: 2026-08-31
-last_activity_desc: Milestone v1.1 completed and archived
-state_head: 2dc9a1809577b305cc816703da755f5d865b0d88
+milestone: v1.2
+milestone_name: Bar Intelligence
+status: planning
+last_updated: "2026-09-03T14:16:00.222Z"
+last_activity: 2026-09-03
 progress:
-  total_phases: 4
-  completed_phases: 4
-  total_plans: 15
-  completed_plans: 15
-current_phase: null
-current_phase_name: null
+  total_phases: 0
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # Project State
@@ -28,10 +24,10 @@ See: .planning/PROJECT.md (updated 2026-08-31)
 
 ## Current Position
 
-Phase: Milestone v1.1 complete
+Phase: Not started (defining requirements)
 Plan: —
-Status: Awaiting next milestone
-Last activity: 2026-09-01 - Completed quick task 260901-f9a: Replace docker-entrypoint.sh's push-based schema init with drizzle-orm's built-in migration system
+Status: Defining requirements
+Last activity: 2026-09-03 — Milestone v1.2 started
 
 ## Performance Metrics
 
