@@ -55,6 +55,31 @@ export function useUpdateRecipe() {
   })
 }
 
+// Party menu (quick 261230-lgd): starred recipes are what /party/ shows.
+export function useStarRecipe() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ id, starred }: { id: string; starred: boolean }) =>
+      apiFetch<Recipe>(`/recipes/${id}/star`, {
+        method: 'PUT',
+        body: JSON.stringify({ starred }),
+      }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['recipes'] }),
+  })
+}
+
+export function useClearStars() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    // Body is required: apiFetch always sends a JSON content type, and
+    // Fastify rejects that with an empty body.
+    mutationFn: () => apiFetch<{ cleared: number }>('/recipes/clear-stars', { method: 'POST', body: '{}' }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['recipes'] }),
+  })
+}
+
 // Does not use the shared apiFetch() wrapper — mirrors useDeleteCategory's
 // body-reading pattern so a non-204 failure surfaces the server's `error`
 // message via DeleteRecipeError instead of apiFetch's generic Error.

@@ -1,7 +1,7 @@
-import { Button, Modal } from 'antd'
-import { DeleteOutlined, EditOutlined, EyeOutlined } from '@ant-design/icons'
+import { Button, message, Modal } from 'antd'
+import { DeleteOutlined, EditOutlined, EyeOutlined, StarFilled, StarOutlined } from '@ant-design/icons'
 import type { Recipe } from '@my-bar/shared'
-import { useDeleteRecipe } from '../api/useRecipes.js'
+import { useDeleteRecipe, useStarRecipe } from '../api/useRecipes.js'
 import { MakeableStatusBadge } from './MakeableStatusBadge.js'
 
 interface RecipeRowProps {
@@ -17,6 +17,7 @@ interface RecipeRowProps {
 // delete handler through.
 export function RecipeRow({ recipe, onEdit, onView }: RecipeRowProps) {
   const deleteRecipe = useDeleteRecipe()
+  const starRecipe = useStarRecipe()
 
   function handleDelete() {
     // 02-UI-SPEC.md Copywriting Contract: exact confirmation title/body,
@@ -39,6 +40,20 @@ export function RecipeRow({ recipe, onEdit, onView }: RecipeRowProps) {
         </div>
 
         <div className="flex items-center gap-sm shrink-0">
+          <Button
+            type="text"
+            icon={recipe.starred ? <StarFilled style={{ color: '#facc15' }} /> : <StarOutlined />}
+            aria-label={`${recipe.starred ? 'Remove' : 'Add'} ${recipe.name} ${recipe.starred ? 'from' : 'to'} party menu`}
+            aria-pressed={Boolean(recipe.starred)}
+            loading={starRecipe.isPending}
+            onClick={() =>
+              starRecipe.mutate(
+                { id: recipe.id, starred: !recipe.starred },
+                { onError: () => void message.error(`Couldn't update ${recipe.name} — try again.`) },
+              )
+            }
+            style={{ minHeight: 48, minWidth: 48 }}
+          />
           {onView && (
             <Button
               type="text"

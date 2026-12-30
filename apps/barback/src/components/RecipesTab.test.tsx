@@ -144,4 +144,30 @@ describe('RecipesTab', () => {
     expect(await screen.findByText(FIXTURE_RECIPE_2.name)).toBeInTheDocument()
     expect(screen.queryByText(FIXTURE_RECIPE.name)).not.toBeInTheDocument()
   })
+
+  it('stars a recipe, then clears the party menu after confirmation', async () => {
+    let starred = false
+    const calls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'PUT') starred = JSON.parse(init?.body as string).starred
+        if (method === 'POST') starred = false
+        if (method !== 'GET') calls.push(`${method} ${url}`)
+        return { ok: true, status: 200, json: async () => [{ ...FIXTURE_RECIPE, starred }] } as Response
+      }),
+    )
+    renderTab()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Daiquiri to party menu' }))
+    expect(await screen.findByText('1 on the party menu')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear menu' }))
+    expect(calls).toEqual([`PUT /api/recipes/${FIXTURE_RECIPE.id}/star`])
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear' }))
+
+    expect(await screen.findByRole('button', { name: 'Add Daiquiri to party menu' })).toBeInTheDocument()
+    expect(calls[1]).toBe('POST /api/recipes/clear-stars')
+  })
 })

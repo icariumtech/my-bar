@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
-import { Alert, Button, Spin } from 'antd'
+import { Alert, Button, message, Modal, Spin } from 'antd'
 import type { Recipe } from '@my-bar/shared'
-import { useRecipes } from '../api/useRecipes.js'
+import { useClearStars, useRecipes } from '../api/useRecipes.js'
 import { RecipeRow } from './RecipeRow.js'
 
 interface RecipeListProps {
@@ -23,6 +23,7 @@ interface RecipeListProps {
 // error/true-empty/filtered-empty states.
 export function RecipeList({ onEdit, onView, query }: RecipeListProps) {
   const { data: recipes, isPending, isError, refetch } = useRecipes()
+  const clearStars = useClearStars()
 
   const filteredRecipes = useMemo(() => {
     if (!recipes) return undefined
@@ -58,10 +59,33 @@ export function RecipeList({ onEdit, onView, query }: RecipeListProps) {
   }
 
   const hasAnyRecipes = (recipes?.length ?? 0) > 0
+  const starredCount = recipes?.filter((recipe) => recipe.starred).length ?? 0
   const hasFilteredResults = (filteredRecipes?.length ?? 0) > 0
+
+  function handleClearMenu() {
+    Modal.confirm({
+      title: 'Clear the party menu?',
+      content: 'This removes the star from every recipe. The recipes themselves are kept.',
+      okText: 'Clear',
+      okButtonProps: { danger: true },
+      onOk: () =>
+        clearStars.mutate(undefined, {
+          onError: () => void message.error("Couldn't clear the party menu — try again."),
+        }),
+    })
+  }
 
   return (
     <div>
+      {starredCount > 0 && (
+        <div className="flex items-center justify-between gap-md">
+          <span className="text-zinc-400">{starredCount} on the party menu</span>
+          <Button type="text" loading={clearStars.isPending} onClick={handleClearMenu} style={{ minHeight: 48 }}>
+            Clear menu
+          </Button>
+        </div>
+      )}
+
       {!hasAnyRecipes && (
         <div className="text-center pt-3xl px-md">
           <h2 className="text-white">No recipes yet</h2>
