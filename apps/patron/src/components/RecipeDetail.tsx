@@ -56,7 +56,7 @@ export function RecipeDetail({ recipeId, onBack, ignoreStock = false }: RecipeDe
 
   if (isLoading) {
     return (
-      <div className="h-dvh flex items-center justify-center bg-patron-bg">
+      <div className="h-dvh flex items-center justify-center">
         <p className="text-white">Loading drinks…</p>
       </div>
     )
@@ -64,7 +64,7 @@ export function RecipeDetail({ recipeId, onBack, ignoreStock = false }: RecipeDe
 
   if (isError || !recipe) {
     return (
-      <div className="h-dvh flex flex-col items-center justify-center gap-md bg-patron-bg px-xl text-center">
+      <div className="h-dvh flex flex-col items-center justify-center gap-md px-xl text-center">
         <h1 className="text-white">Something went wrong</h1>
         <p className="text-patron-text-secondary">
           Failed to load drinks. Please check your connection and try again.
@@ -103,7 +103,7 @@ export function RecipeDetail({ recipeId, onBack, ignoreStock = false }: RecipeDe
   }
 
   return (
-    <div className="h-dvh flex flex-col bg-patron-bg">
+    <div className="h-dvh flex flex-col">
       <div className="relative shrink-0">
         {/* D-41: purely decorative radial-gradient hero vignette — not a
             button/link. */}
@@ -111,7 +111,7 @@ export function RecipeDetail({ recipeId, onBack, ignoreStock = false }: RecipeDe
           className="h-64 w-full"
           style={{
             background:
-              'radial-gradient(circle at center, rgba(255,107,53,0.18) 0%, rgba(26,35,50,0.9) 70%)',
+              'radial-gradient(circle at center, rgba(255,107,53,0.18) 0%, transparent 70%)',
           }}
         />
         <button

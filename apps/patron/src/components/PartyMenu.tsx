@@ -19,7 +19,7 @@ export function PartyMenu() {
   // Checked before isError so a failed background refresh keeps the menu up.
   if (!recipes) {
     return (
-      <div className="h-dvh flex flex-col items-center justify-center gap-md bg-patron-bg px-xl text-center">
+      <div className="h-dvh flex flex-col items-center justify-center gap-md px-xl text-center">
         {isError ? (
           <>
             <h1 className="text-white">Something went wrong</h1>
@@ -44,7 +44,7 @@ export function PartyMenu() {
   const menu = recipes.filter((recipe) => recipe.starred).sort((a, b) => a.name.localeCompare(b.name))
 
   return (
-    <div className="min-h-dvh bg-patron-bg p-lg">
+    <div className="min-h-dvh p-lg">
       <div className="mx-auto max-w-[48rem]">
         <h1 className="text-white text-[28px] font-semibold leading-tight text-center py-md">Party Menu</h1>
         {menu.length === 0 ? (

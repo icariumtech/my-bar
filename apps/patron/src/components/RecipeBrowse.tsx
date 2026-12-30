@@ -42,7 +42,7 @@ export function RecipeBrowse() {
 
   if (isLoading) {
     return (
-      <div className="h-dvh flex items-center justify-center bg-patron-bg">
+      <div className="h-dvh flex items-center justify-center">
         <p className="text-white">Loading drinks…</p>
       </div>
     )
@@ -50,7 +50,7 @@ export function RecipeBrowse() {
 
   if (isError) {
     return (
-      <div className="h-dvh flex flex-col items-center justify-center gap-md bg-patron-bg px-xl text-center">
+      <div className="h-dvh flex flex-col items-center justify-center gap-md px-xl text-center">
         <h1 className="text-white">Something went wrong</h1>
         <p className="text-patron-text-secondary">
           Failed to load drinks. Please check your connection and try again.
@@ -77,7 +77,7 @@ export function RecipeBrowse() {
   )
 
   return (
-    <div className="min-h-dvh bg-patron-bg flex gap-xl p-lg">
+    <div className="min-h-dvh flex gap-xl p-lg">
       <TagRail
         recipes={allRecipes}
         selectedTagId={selectedTagId}

@@ -90,11 +90,33 @@ body,
    custom webfont — same constraint as Barback. */
 body {
   margin: 0;
-  background-color: #1a2332;
+  background-color: #07090d;
   color: #ffffff;
   font-size: 16px;
   line-height: 1.5;
   font-weight: 400;
+}
+
+/* Pub background behind every screen, darkened so text stays readable. A
+   fixed element rather than background-attachment: fixed, which iOS Safari
+   doesn't reliably support; lvh stops it resizing with the address bar. */
+body::before {
+  --pub-dim: 0.55;
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: 100lvh;
+  z-index: -1;
+  background:
+    linear-gradient(rgb(7 9 13 / var(--pub-dim)), rgb(7 9 13 / var(--pub-dim))),
+    url('./assets/pub-background.jpg') center / cover no-repeat;
+}
+
+/* On phones the text sits right over the lantern and sign. */
+@media (max-width: 640px) {
+  body::before {
+    --pub-dim: 0.7;
+  }
 }
 
 h1,
