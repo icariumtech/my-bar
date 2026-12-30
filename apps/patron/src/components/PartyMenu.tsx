@@ -44,9 +44,14 @@ export function PartyMenu() {
   const menu = recipes.filter((recipe) => recipe.starred).sort((a, b) => a.name.localeCompare(b.name))
 
   return (
-    <div className="min-h-dvh p-lg">
+    <div className="party-page min-h-dvh p-lg">
       <div className="mx-auto max-w-[48rem]">
-        <h1 className="text-white text-[28px] font-semibold leading-tight text-center py-md">Party Menu</h1>
+        <header className="pub-sign">
+          <h1>
+            Crooked <span className="whitespace-nowrap">Window Pub</span>
+          </h1>
+          <p>Good drinks. Good company. Crooked by design.</p>
+        </header>
         {menu.length === 0 ? (
           <p className="text-patron-text-secondary text-center py-xl">
             The menu isn&apos;t ready yet. Check back soon!

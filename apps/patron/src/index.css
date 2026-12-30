@@ -127,3 +127,55 @@ h3 {
   font-weight: 600;
   line-height: 1.2;
 }
+
+/* Party page title. The font is bundled because the bar runs without
+   internet. Sizes are in em off one clamp so the tagline always spans the
+   same width as "Window Pub". */
+@font-face {
+  font-family: 'Cormorant Garamond';
+  src: url('./assets/cormorant-garamond-latin-400-normal.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* The fade hides the painted pub sign behind the title; it scrolls away
+   with the title, leaving the full picture behind the drinks. */
+.party-page {
+  --sign-size: clamp(34px, 12.4vw, 88px);
+  background: linear-gradient(
+    rgba(7, 9, 13, 0.88) calc(var(--sign-size) * 3.2),
+    transparent calc(var(--sign-size) * 4.6)
+  );
+}
+
+.pub-sign {
+  font-size: var(--sign-size);
+  padding: 0.3em 0 0.45em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.pub-sign h1 {
+  max-width: 7.5em;
+  margin: 0 auto;
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  font-size: 1em;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  color: #eef7f0;
+  text-shadow:
+    0 0 0.05em rgba(214, 245, 228, 0.7),
+    0 0 0.18em rgba(170, 225, 200, 0.55),
+    0 0 0.45em rgba(130, 200, 170, 0.35);
+}
+
+.pub-sign p {
+  margin: 0.9em 0 0;
+  font-size: 0.205em;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  white-space: nowrap;
+  color: #f28c3a;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}

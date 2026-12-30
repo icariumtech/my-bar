@@ -51,6 +51,7 @@ describe('PartyMenu at /party/', () => {
 
     const names = (await screen.findAllByRole('heading', { level: 3 })).map((h) => h.textContent)
     expect(names).toEqual(['Bramble', 'Negroni'])
+    expect(screen.getByRole('heading', { level: 1, name: 'Crooked Window Pub' })).toBeInTheDocument()
     expect(screen.getByText('Negroni').parentElement).not.toHaveClass('grayscale')
   })
 
