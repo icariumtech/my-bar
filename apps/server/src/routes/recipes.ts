@@ -13,6 +13,7 @@ import {
   recipeExtractionResponse,
   recipeInput,
   recipePatch,
+  recipeStarInput,
   RECIPE_EXTRACTION_LOW_CONFIDENCE_THRESHOLD,
   TAG_GROUP_ORDER,
 } from '@my-bar/shared'
@@ -325,6 +326,7 @@ export function loadRecipe(db: typeof defaultDb, recipeId: string): Recipe {
       glasswareName: glassware.name,
       garnish: recipes.garnish,
       description: recipes.description,
+      starred: recipes.starred,
       createdAt: recipes.createdAt,
       updatedAt: recipes.updatedAt,
     })
@@ -428,6 +430,7 @@ export function loadRecipe(db: typeof defaultDb, recipeId: string): Recipe {
     garnish: row.garnish,
     description: row.description,
     tags: tagsResponse,
+    starred: row.starred,
     overallStatus,
     missingCategoryIds,
     missingCategoryNames,
@@ -697,6 +700,61 @@ export const recipesRoutes: FastifyPluginAsync<RecipesRoutesOptions> = async (ap
       app.io?.emit('recipe:updated', { recipeId: id })
 
       return reply.status(200).send(loadRecipe(db, id))
+    },
+  )
+
+  // Party menu (quick 261230-lgd): put a recipe on, or take it off, /party/.
+  // updatedAt is left alone — starring isn't an edit to the recipe.
+  app.withTypeProvider<ZodTypeProvider>().put(
+    '/:id/star',
+    {
+      schema: {
+        params: z.object({ id: z.string().uuid() }),
+        body: recipeStarInput,
+        response: {
+          200: recipe,
+          404: z.object({ error: z.string() }),
+        },
+      },
+    },
+    async (request, reply) => {
+      const { id } = request.params
+      const { changes } = db
+        .update(recipes)
+        .set({ starred: request.body.starred })
+        .where(eq(recipes.id, id))
+        .run()
+      if (changes === 0) {
+        return reply.status(404).send({ error: 'Recipe not found' })
+      }
+
+      app.io?.emit('recipe:updated', { recipeId: id })
+
+      return reply.status(200).send(loadRecipe(db, id))
+    },
+  )
+
+  app.withTypeProvider<ZodTypeProvider>().post(
+    '/clear-stars',
+    {
+      schema: {
+        response: {
+          200: z.object({ cleared: z.number() }),
+        },
+      },
+    },
+    async () => {
+      const cleared = db
+        .update(recipes)
+        .set({ starred: false })
+        .where(eq(recipes.starred, true))
+        .returning({ id: recipes.id })
+        .all()
+
+      // One event per recipe keeps the existing { recipeId } payload contract.
+      cleared.forEach(({ id }) => app.io?.emit('recipe:updated', { recipeId: id }))
+
+      return { cleared: cleared.length }
     },
   )
 

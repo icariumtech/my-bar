@@ -56,6 +56,8 @@ export const recipes = sqliteTable('recipes', {
   glasswareId: text('glassware_id').references(() => glassware.id, { onDelete: 'set null' }),
   garnish: text('garnish'),
   description: text('description'),
+  // Party menu (quick 261230-lgd): shown on /party/ when true.
+  starred: integer('starred', { mode: 'boolean' }).notNull().default(false),
   createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
   updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
 })

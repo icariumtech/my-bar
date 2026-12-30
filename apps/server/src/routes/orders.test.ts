@@ -164,6 +164,37 @@ describe('POST/GET /api/orders', () => {
     expect(resWhitespace.json().patronName).toBeNull()
   })
 
+  it('party menu: a starred recipe is orderable without stock, and stops being so once cleared', async () => {
+    const recipeId = seedNotMakeableRecipe()
+    const app = buildTestApp()
+    const order = () => app.inject({ method: 'POST', url: '/api/orders', payload: { recipeId } })
+
+    await app.inject({ method: 'PUT', url: `/api/recipes/${recipeId}/star`, payload: { starred: true } })
+    expect((await order()).statusCode).toBe(201)
+
+    const cleared = await app.inject({ method: 'POST', url: '/api/recipes/clear-stars', payload: {} })
+    expect(cleared.json()).toEqual({ cleared: 1 })
+    expect((await order()).statusCode).toBe(400)
+  })
+
+  it('party menu: new recipes start unstarred, editing keeps the star, unknown ids 404', async () => {
+    const recipeId = seedMakeableRecipe()
+    const app = buildTestApp()
+    const get = async () => (await app.inject({ method: 'GET', url: `/api/recipes/${recipeId}` })).json()
+
+    expect((await get()).starred).toBe(false)
+    await app.inject({ method: 'PUT', url: `/api/recipes/${recipeId}/star`, payload: { starred: true } })
+    await app.inject({ method: 'PATCH', url: `/api/recipes/${recipeId}`, payload: { name: 'Renamed' } })
+    expect(await get()).toMatchObject({ name: 'Renamed', starred: true })
+
+    const missing = await app.inject({
+      method: 'PUT',
+      url: `/api/recipes/${crypto.randomUUID()}/star`,
+      payload: { starred: true },
+    })
+    expect(missing.statusCode).toBe(404)
+  })
+
   it('POST /api/orders for a not-currently-makeable recipe returns 400 and inserts no row', async () => {
     const recipeId = seedNotMakeableRecipe()
     const app = buildTestApp()

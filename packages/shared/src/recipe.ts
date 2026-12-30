@@ -87,6 +87,11 @@ export const recipe = z.object({
   // D-33: server-derived, pre-sorted by TAG_GROUP_ORDER then name — never
   // client-writable (see recipeInput above).
   tags: z.array(tag),
+  // Party menu (quick 261230-lgd): on the /party/ page when true. Written
+  // only via PUT /:id/star and POST /clear-stars, never recipeInput/
+  // recipePatch, so editing a recipe can't reset it. Optional so existing
+  // Recipe literals stay valid; the server always sends it.
+  starred: z.boolean().optional(),
   overallStatus: triStateStatus,
   missingCategoryIds: z.array(z.string().uuid()),
   missingCategoryNames: z.array(z.string()),
@@ -104,3 +109,6 @@ export const recipePatch = recipeInput
     message: 'At least one field must be provided',
   })
 export type RecipePatch = z.infer<typeof recipePatch>
+
+export const recipeStarInput = z.object({ starred: z.boolean() })
+export type RecipeStarInput = z.infer<typeof recipeStarInput>

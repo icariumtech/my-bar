@@ -80,7 +80,9 @@ export const ordersRoutes: FastifyPluginAsync<OrdersRoutesOptions> = async (app,
         return reply.status(400).send({ error: 'Unknown recipe' })
       }
 
-      if (recipeSnapshot.overallStatus !== 'green') {
+      // Party menu (quick 261230-lgd): a starred recipe is orderable
+      // regardless of tracked stock. Read from the DB, not the client.
+      if (recipeSnapshot.overallStatus !== 'green' && !recipeSnapshot.starred) {
         return reply.status(400).send({ error: 'Recipe is not currently makeable' })
       }
 

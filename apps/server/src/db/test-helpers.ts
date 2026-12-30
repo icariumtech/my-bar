@@ -54,6 +54,7 @@ export function createTestDb() {
       glassware_id TEXT REFERENCES glassware(id) ON DELETE SET NULL,
       garnish TEXT,
       description TEXT,
+      starred INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );

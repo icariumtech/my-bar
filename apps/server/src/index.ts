@@ -71,6 +71,16 @@ export function buildApp() {
     decorateReply: false,
   })
 
+  // Party menu (quick 261230-lgd): the same Patron bundle under a second
+  // URL — apps/patron/src/App.tsx picks the party view from the path.
+  app.register(fastifyStatic, {
+    root: path.join(__dirname, '../../patron/dist'),
+    prefix: '/party/',
+    decorateReply: false,
+  })
+  // Guests will type the URL by hand, so accept it without the slash.
+  app.get('/party', async (_request, reply) => reply.redirect('/party/'))
+
   // decorateReply: false — required on every registration after the first
   // (see the /patron/ registration comment above).
   app.register(fastifyStatic, {
