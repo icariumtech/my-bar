@@ -1,10 +1,15 @@
 ---
-gsd_state_version: 1.0
+gsd_state_version: "1.0"
 milestone: v1.2
 milestone_name: Bar Intelligence
+current_phase: 9
+current_phase_name: Hierarchical Ingredient Categories & Alphabetical Sorting
 status: planning
-last_updated: "2026-09-03T15:00:00.000Z"
+stopped_at: ROADMAP.md created for v1.2 (Phases 9-12), ready to plan Phase 9
+last_updated: "2026-12-30T21:29:52.126Z"
 last_activity: 2026-09-03
+last_activity_desc: ROADMAP.md created for v1.2 (Phases 9-12), 18/18 requirements mapped, 100% coverage
+state_head: 3fd63eb88a8fcc3cf0a276136ed8b6014ffcd95f
 progress:
   total_phases: 4
   completed_phases: 0
@@ -27,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-09-03)
 Phase: 9 of 12 (Hierarchical Ingredient Categories & Alphabetical Sorting)
 Plan: 0 of TBD in current phase
 Status: Ready to plan
-Last activity: 2026-09-03 — ROADMAP.md created for v1.2 (Phases 9-12), 18/18 requirements mapped, 100% coverage
+Last activity: 2026-12-30 - Completed quick task 261230-lgd: Party menu (starred recipes and /party/)
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -127,6 +132,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 260901-f9a | Replace docker-entrypoint.sh's push-based schema init with drizzle-orm's built-in migration system (generated migration files + migrate() applied on every container start) | 2026-09-01 | 1e1ad46 | [260901-f9a-replace-docker-entrypoint-sh-s-push-base](./quick/260901-f9a-replace-docker-entrypoint-sh-s-push-base/) |
+| 261230-lgd | Party menu: star recipes in Barback, show and order them at /party/ regardless of stock | 2026-12-30 | 3fd63eb | [261230-lgd-party-menu-starred-recipes-and-party-pag](./quick/261230-lgd-party-menu-starred-recipes-and-party-pag/) |
 
 ### Roadmap Evolution
 
