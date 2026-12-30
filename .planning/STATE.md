@@ -6,10 +6,10 @@ current_phase: 9
 current_phase_name: Hierarchical Ingredient Categories & Alphabetical Sorting
 status: planning
 stopped_at: ROADMAP.md created for v1.2 (Phases 9-12), ready to plan Phase 9
-last_updated: "2026-12-30T21:29:52.126Z"
-last_activity: 2026-09-03
+last_updated: "2026-12-30T22:07:16.363Z"
+last_activity: 2026-12-30
 last_activity_desc: ROADMAP.md created for v1.2 (Phases 9-12), 18/18 requirements mapped, 100% coverage
-state_head: 3fd63eb88a8fcc3cf0a276136ed8b6014ffcd95f
+state_head: cbe75f04261ee5ae702e6f258bea20e8afedc5ee
 progress:
   total_phases: 4
   completed_phases: 0
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-09-03)
 Phase: 9 of 12 (Hierarchical Ingredient Categories & Alphabetical Sorting)
 Plan: 0 of TBD in current phase
 Status: Ready to plan
-Last activity: 2026-12-30 - Completed quick task 261230-lgd: Party menu (starred recipes and /party/)
+Last activity: 2026-12-30 - Completed quick task 261230-md6: Pub background on patron and party views
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -133,6 +133,7 @@ None yet.
 |---|-------------|------|--------|-----------|
 | 260901-f9a | Replace docker-entrypoint.sh's push-based schema init with drizzle-orm's built-in migration system (generated migration files + migrate() applied on every container start) | 2026-09-01 | 1e1ad46 | [260901-f9a-replace-docker-entrypoint-sh-s-push-base](./quick/260901-f9a-replace-docker-entrypoint-sh-s-push-base/) |
 | 261230-lgd | Party menu: star recipes in Barback, show and order them at /party/ regardless of stock | 2026-12-30 | 3fd63eb | [261230-lgd-party-menu-starred-recipes-and-party-pag](./quick/261230-lgd-party-menu-starred-recipes-and-party-pag/) |
+| 261230-md6 | Use the Crooked Window Pub image as the patron and party background | 2026-12-30 | cbe75f0 | [261230-md6-pub-background-image-on-patron-and-party](./quick/261230-md6-pub-background-image-on-patron-and-party/) |
 
 ### Roadmap Evolution
 
