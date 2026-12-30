@@ -22,3 +22,7 @@ Recipes can be starred in Barback, and `/party/` lists exactly the starred ones.
 - Starred recipes are also orderable through the API from `/patron/`, but that screen still hides its order button when a drink isn't makeable.
 - Bartender still shows the usual stock badge on party orders.
 - Not pushed or deployed.
+
+## Follow-up fix
+- `max-w-3xl` resolved to 64px because the Patron theme redefines `--spacing-3xl`; replaced with an explicit `48rem`.
+- Re-verified in headless Chrome at 390px: star, live update, order, confirmation, clear.

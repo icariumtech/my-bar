@@ -45,7 +45,7 @@ export function PartyMenu() {
 
   return (
     <div className="min-h-dvh bg-patron-bg p-lg">
-      <div className="mx-auto max-w-3xl">
+      <div className="mx-auto max-w-[48rem]">
         <h1 className="text-white text-[28px] font-semibold leading-tight text-center py-md">Party Menu</h1>
         {menu.length === 0 ? (
           <p className="text-patron-text-secondary text-center py-xl">
