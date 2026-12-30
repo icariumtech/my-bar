@@ -35,11 +35,11 @@ export function RecipeRow({ recipe, onEdit, onView }: RecipeRowProps) {
     <div className="relative overflow-hidden rounded-lg" style={{ minHeight: 48 }}>
       <div className="relative flex items-center justify-between gap-md min-h-[48px] px-md rounded-lg bg-bar-surface">
         <div className="flex flex-col min-w-0 flex-1 py-sm gap-xs">
-          <span className="text-base truncate text-white">{recipe.name}</span>
+          <span className="text-base break-words text-white">{recipe.name}</span>
           <MakeableStatusBadge status={recipe.overallStatus} />
         </div>
 
-        <div className="flex items-center gap-sm shrink-0">
+        <div className="flex items-center shrink-0">
           <Button
             type="text"
             icon={recipe.starred ? <StarFilled style={{ color: '#facc15' }} /> : <StarOutlined />}
@@ -52,7 +52,7 @@ export function RecipeRow({ recipe, onEdit, onView }: RecipeRowProps) {
                 { onError: () => void message.error(`Couldn't update ${recipe.name} — try again.`) },
               )
             }
-            style={{ minHeight: 48, minWidth: 48 }}
+            style={{ minHeight: 48, width: 40, padding: 0 }}
           />
           {onView && (
             <Button
@@ -60,7 +60,7 @@ export function RecipeRow({ recipe, onEdit, onView }: RecipeRowProps) {
               icon={<EyeOutlined />}
               aria-label={`View ${recipe.name}`}
               onClick={() => onView(recipe)}
-              style={{ minHeight: 48, minWidth: 48 }}
+              style={{ minHeight: 48, width: 40, padding: 0 }}
             />
           )}
           {onEdit && (
@@ -69,7 +69,7 @@ export function RecipeRow({ recipe, onEdit, onView }: RecipeRowProps) {
               icon={<EditOutlined />}
               aria-label={`Edit ${recipe.name}`}
               onClick={() => onEdit(recipe)}
-              style={{ minHeight: 48, minWidth: 48 }}
+              style={{ minHeight: 48, width: 40, padding: 0 }}
             />
           )}
           <Button
@@ -79,7 +79,7 @@ export function RecipeRow({ recipe, onEdit, onView }: RecipeRowProps) {
             aria-label={`Delete ${recipe.name}`}
             loading={deleteRecipe.isPending}
             onClick={handleDelete}
-            style={{ minHeight: 48, minWidth: 48 }}
+            style={{ minHeight: 48, width: 40, padding: 0 }}
           />
         </div>
       </div>
