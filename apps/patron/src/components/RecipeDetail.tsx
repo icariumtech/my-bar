@@ -7,6 +7,9 @@ import { OrderPrompt } from './OrderPrompt.js'
 interface RecipeDetailProps {
   recipeId: string
   onBack: () => void
+  // Party menu: hide the missing-ingredient callout and always allow
+  // ordering (the server makes the same exemption for starred recipes).
+  ignoreStock?: boolean
 }
 
 // PATR-02/PATR-04/D-39: full-screen detail view reachable by tapping any
@@ -28,7 +31,7 @@ interface RecipeDetailProps {
 // placeholder hero is now a radial-gradient vignette, and the content
 // area is now a single glow-bordered card matching RecipeCard's surface
 // treatment.
-export function RecipeDetail({ recipeId, onBack }: RecipeDetailProps) {
+export function RecipeDetail({ recipeId, onBack, ignoreStock = false }: RecipeDetailProps) {
   const { data: recipe, isLoading, isError } = useRecipeDetail(recipeId)
   const submitOrder = useSubmitOrder()
   const [showOrderPrompt, setShowOrderPrompt] = useState(false)
@@ -74,12 +77,13 @@ export function RecipeDetail({ recipeId, onBack }: RecipeDetailProps) {
   // and only when the recipe is genuinely red with something missing — a
   // yellow-collapsed-to-not-available recipe (D-42) has nothing truly
   // missing, so no false/empty callout renders.
-  const showMissing = recipe.overallStatus === 'red' && recipe.missingCategoryNames.length > 0
+  const showMissing =
+    !ignoreStock && recipe.overallStatus === 'red' && recipe.missingCategoryNames.length > 0
   // D-40/UI-SPEC Partial row: omitted entirely, not rendered empty.
   const showDescription = Boolean(recipe.description && recipe.description.trim().length > 0)
   // D-49: mirrors D-42's existing 2-state collapse already used by
   // MakeableIndicator — yellow is treated as not-orderable, same as red.
-  const isOrderable = recipe.overallStatus === 'green'
+  const isOrderable = ignoreStock || recipe.overallStatus === 'green'
 
   function handleOrderSubmit(patronName: string | undefined) {
     submitOrder.mutate(

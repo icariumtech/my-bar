@@ -1,3 +1,4 @@
+import { PartyMenu } from './components/PartyMenu.js'
 import { RecipeBrowse } from './components/RecipeBrowse.js'
 import { useFullscreen } from './hooks/useFullscreen.js'
 import { useWakeLock } from './hooks/useWakeLock.js'
@@ -13,5 +14,7 @@ export default function App() {
   useFullscreen()
   useWakeLock()
 
-  return <RecipeBrowse />
+  // Party menu (quick 261230-lgd): the server serves this same bundle at
+  // both /patron/ and /party/.
+  return /^\/party(\/|$)/.test(window.location.pathname) ? <PartyMenu /> : <RecipeBrowse />
 }

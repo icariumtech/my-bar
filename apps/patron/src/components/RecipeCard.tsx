@@ -4,6 +4,8 @@ import { ChevronRight } from 'lucide-react'
 interface RecipeCardProps {
   recipe: Recipe
   onSelect: (recipe: Recipe) => void
+  // Party menu: never dim, whatever the tracked stock says.
+  ignoreStock?: boolean
 }
 
 // D-38: card shows name, flavor/type tags (triplet style), ingredient
@@ -22,8 +24,8 @@ interface RecipeCardProps {
 // 260817-g39: removed the MakeableIndicator AVAILABLE/NOT AVAILABLE badge
 // (dropped along with the header row wrapper it justified against) — D-43
 // dimming is now the sole not-makeable visual signal in this view.
-export function RecipeCard({ recipe, onSelect }: RecipeCardProps) {
-  const isMakeable = recipe.overallStatus === 'green'
+export function RecipeCard({ recipe, onSelect, ignoreStock = false }: RecipeCardProps) {
+  const isMakeable = ignoreStock || recipe.overallStatus === 'green'
 
   return (
     <div
