@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Recipe } from '@my-bar/shared'
 import App from '../App.js'
@@ -22,6 +22,10 @@ const recipe = (n: number, name: string, starred: boolean): Recipe => ({
   updatedAt: new Date('2026-01-01'),
 })
 
+// jsdom has no IntersectionObserver; this one lets a test report whether the
+// end of the list is on screen.
+let setEndVisible: (visible: boolean) => void
+
 function renderParty(recipes: Recipe[]) {
   window.history.pushState({}, '', '/party/')
   vi.stubGlobal(
@@ -41,6 +45,19 @@ function renderParty(recipes: Recipe[]) {
 }
 
 describe('PartyMenu at /party/', () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+          setEndVisible = (visible) => act(() => callback([{ isIntersecting: visible }]))
+        }
+        observe() {}
+        disconnect() {}
+      },
+    )
+  })
+
   afterEach(() => {
     vi.unstubAllGlobals()
     window.history.pushState({}, '', '/')
@@ -68,5 +85,16 @@ describe('PartyMenu at /party/', () => {
     renderParty([recipe(1, 'Negroni', false)])
 
     expect(await screen.findByText(/menu isn't ready yet/i)).toBeInTheDocument()
+  })
+
+  it('shows the scroll indicator only until the end of the list is visible', async () => {
+    renderParty([recipe(1, 'Negroni', true)])
+    const indicator = (await screen.findByRole('button', { name: 'Show more drinks' })).parentElement
+
+    setEndVisible(false)
+    expect(indicator).not.toHaveClass('more-below-hidden')
+
+    setEndVisible(true)
+    expect(indicator).toHaveClass('more-below-hidden')
   })
 })

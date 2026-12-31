@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useRecipes } from '../api/useRecipes.js'
 import { useKioskInactivity } from '../hooks/useKioskInactivity.js'
+import { MoreBelow } from './MoreBelow.js'
 import { RecipeCard } from './RecipeCard.js'
 import { RecipeDetail } from './RecipeDetail.js'
 
@@ -57,12 +58,15 @@ export function PartyMenu() {
             The menu isn&apos;t ready yet. Check back soon!
           </p>
         ) : (
-          menu.map((recipe, index) => (
-            <div key={recipe.id}>
-              {index > 0 && <div className="glow-divider" />}
-              <RecipeCard recipe={recipe} onSelect={(selected) => setViewingId(selected.id)} ignoreStock />
-            </div>
-          ))
+          <>
+            {menu.map((recipe, index) => (
+              <div key={recipe.id}>
+                {index > 0 && <div className="glow-divider" />}
+                <RecipeCard recipe={recipe} onSelect={(selected) => setViewingId(selected.id)} ignoreStock />
+              </div>
+            ))}
+            <MoreBelow />
+          </>
         )}
       </div>
     </div>
