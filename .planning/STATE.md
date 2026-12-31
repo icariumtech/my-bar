@@ -6,10 +6,10 @@ current_phase: 9
 current_phase_name: Hierarchical Ingredient Categories & Alphabetical Sorting
 status: planning
 stopped_at: ROADMAP.md created for v1.2 (Phases 9-12), ready to plan Phase 9
-last_updated: "2026-12-30T22:15:10.153Z"
-last_activity: 2026-12-30
+last_updated: "2026-12-31T20:53:56.324Z"
+last_activity: 2026-12-31
 last_activity_desc: ROADMAP.md created for v1.2 (Phases 9-12), 18/18 requirements mapped, 100% coverage
-state_head: fedfdb6eb4dca437f627e7c98759407f252db394
+state_head: 5efea06f6d390bb2fa51345fd5ff84bf3a144004
 progress:
   total_phases: 4
   completed_phases: 0
@@ -32,7 +32,7 @@ See: .planning/PROJECT.md (updated 2026-09-03)
 Phase: 9 of 12 (Hierarchical Ingredient Categories & Alphabetical Sorting)
 Plan: 0 of TBD in current phase
 Status: Ready to plan
-Last activity: 2026-12-30 - Completed quick task 261230-mk2: Crooked Window Pub title on the party page
+Last activity: 2026-12-31 - Completed quick task 261231-knn: Scroll indicator on the party page
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -135,6 +135,7 @@ None yet.
 | 261230-lgd | Party menu: star recipes in Barback, show and order them at /party/ regardless of stock | 2026-12-30 | 3fd63eb | [261230-lgd-party-menu-starred-recipes-and-party-pag](./quick/261230-lgd-party-menu-starred-recipes-and-party-pag/) |
 | 261230-md6 | Use the Crooked Window Pub image as the patron and party background | 2026-12-30 | cbe75f0 | [261230-md6-pub-background-image-on-patron-and-party](./quick/261230-md6-pub-background-image-on-patron-and-party/) |
 | 261230-mk2 | Replace the party page title with a glowing Crooked Window Pub sign and tagline | 2026-12-30 | fedfdb6 | [261230-mk2-crooked-window-pub-title-on-party-page](./quick/261230-mk2-crooked-window-pub-title-on-party-page/) |
+| 261231-knn | Show a fade and down arrow on the party page while there are more drinks below | 2026-12-31 | 5efea06 | [261231-knn-party-scroll-indicator](./quick/261231-knn-party-scroll-indicator/) |
 
 ### Roadmap Evolution
 
